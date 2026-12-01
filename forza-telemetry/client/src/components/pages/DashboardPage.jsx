@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react';
 import { useDashboardData } from '../../hooks/useDashboardData';
 import { ErrorBoundary } from '../shared/ErrorBoundary';
+import { PaceSpeechHud } from '../dashboard/PaceSpeechHud';
 import { DashboardHud } from '../dashboard/DashboardHud';
 import { DashboardVehicleCard } from '../dashboard/DashboardVehicleCard';
 
@@ -62,6 +63,7 @@ export function DashboardPage({ socket, connected, packetCount }) {
           </div>
 
           <DashboardHud />
+          <PaceSpeechHud />
         </div>
 
         {/* ========== COLUMN 2 (中间): 路书 + 底盘动态 ========== */}

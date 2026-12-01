@@ -13,27 +13,16 @@ export function buildTrackFromTrajectories(trajectories, options = {}) {
 
   // ★ 环道检测：对每条轨迹检测是否为环道，如果是则只取单圈
   const processedTrajectories = [];
-  let sawLapBasedLoop = false;
+  const confirmedLoops = new Set();
   for (const traj of trajectories) {
-    if (!traj || traj.length < 100) {
-      processedTrajectories.push(traj);
-      continue;
-    }
-
-    // 物理补密预处理，防止因丢包或点稀疏导致闭合点与曲率周期检测失败
-    const denseTraj = densifyTrajectory(traj, 5.0);
-    const result = detectLoopAndExtractSingleLap(denseTraj);
-    if (result.isLoop) {
-      console.log(`[环道检测] 检测到环道，方法: ${result.method}，原始点数: ${traj.length} -> 单圈点数: ${result.singleLap.length}`);
-      processedTrajectories.push(result.singleLap);
-      sawLapBasedLoop = true;
-    } else {
-      processedTrajectories.push(traj);
-    }
+    if (!traj?.length) continue;
+    const result = detectLoopAndExtractSingleLap(traj);
+    const points = result.singleLap.map(p => ({ ...p }));
+    processedTrajectories.push(points);
+    if (result.isLoop) confirmedLoops.add(points);
   }
-
   // ★ 环道首尾对齐：找到所有单圈的起始点聚类中心，对齐所有轨迹的首尾
-  const loopTrajectories = processedTrajectories.filter(t => t && t.length > 50);
+  const loopTrajectories = [...confirmedLoops];
   if (loopTrajectories.length > 1) {
     // 收集所有单圈的起点和终点
     const startPoints = loopTrajectories.map(t => ({
@@ -64,6 +53,7 @@ export function buildTrackFromTrajectories(trajectories, options = {}) {
     }
   }
   const cleanTrajectories = [];
+  const completeLoops = new Set();
   for (const traj of processedTrajectories) {
     if (!traj || traj.length < 2) continue;
     let current = [traj[0]];
@@ -84,17 +74,20 @@ export function buildTrackFromTrajectories(trajectories, options = {}) {
       }
       current.push(traj[i]);
     }
-    if (current.length >= 15) cleanTrajectories.push(current);
+    if (current.length >= 2) {
+      const dense = densifyTrajectory(current, 5);
+      if (dense.length >= 15) {
+        cleanTrajectories.push(dense);
+        if (confirmedLoops.has(traj) && current.length === traj.length) completeLoops.add(dense);
+      }
+    }
   }
   if (cleanTrajectories.length === 0) return null;
   cleanTrajectories.sort((a, b) => b.length - a.length);
   const skeleton = resampleCenterline(cleanTrajectories[0], 2.0);
   // 圈数变化只能算候选证据。点对点赛中混入的其它片段也可能带 lapNum，
   // 不能因为任一片段就把整条冲刺赛强行闭合成环道。
-  const primaryStart = skeleton[0];
-  const primaryEnd = skeleton.at(-1);
-  const primaryGap = primaryStart && primaryEnd ? Math.hypot(primaryEnd.x - primaryStart.x, primaryEnd.z - primaryStart.z) : Infinity;
-  const detectedIsLoop = sawLapBasedLoop && primaryGap < 45;
+  const detectedIsLoop = completeLoops.has(cleanTrajectories[0]);
 
   // 核心安全升级：过滤丢弃那些平均偏离主中线超过 20 米的脏轨迹段（主要是悬空传送线或乱车线）
   const validTrajectories = [];
@@ -183,12 +176,14 @@ export function buildTrackFromTrajectories(trajectories, options = {}) {
     let sumSuspRL = sp.suspRL !== undefined ? sp.suspRL : 0.5;
     let sumSuspRR = sp.suspRR !== undefined ? sp.suspRR : 0.5;
     let sumGLat = sp.gLat || 0;
+    let heightCount = Number.isFinite(sp.y) ? 1 : 0;
     let count = 1;
     for (const traj of correctedTrajectories) {
       let bestPoint = null;
       let bestDist = 10.0;
       for (const p of traj) {
-        let dist = Math.sqrt((p.x - sp.x) ** 2 + (p.z - sp.z) ** 2);
+        const dy = Number.isFinite(p.y) && Number.isFinite(sp.y) ? p.y - sp.y : 0;
+        const dist = Math.hypot(p.x - sp.x, dy, p.z - sp.z);
         if (dist < bestDist && Math.cos(spYaw - (p.yaw || 0)) > 0.5) {
           bestDist = dist;
           bestPoint = p;
@@ -196,7 +191,10 @@ export function buildTrackFromTrajectories(trajectories, options = {}) {
       }
       if (bestPoint) {
         sumX += bestPoint.x;
-        sumY += bestPoint.y || 0;
+        if (Number.isFinite(bestPoint.y)) {
+          sumY += bestPoint.y;
+          heightCount++;
+        }
         sumZ += bestPoint.z;
         sumSin += Math.sin(bestPoint.yaw || 0);
         sumCos += Math.cos(bestPoint.yaw || 0);
@@ -215,7 +213,7 @@ export function buildTrackFromTrajectories(trajectories, options = {}) {
       }
     }
     let ax = sumX / count,
-      ay = sumY / count,
+      ay = heightCount ? sumY / heightCount : undefined,
       az = sumZ / count;
     minX = Math.min(minX, ax);
     maxX = Math.max(maxX, ax);
@@ -345,7 +343,7 @@ export function buildTrackFromTrajectories(trajectories, options = {}) {
     isLoop: detectedIsLoop, // 只信 lapNum，不猜几何
     geometry: {
       schemaVersion: 2,
-      algorithm: 'rdp-fit-v1',
+      algorithm: 'lap-aware-rdp-v2',
       generatedAt: new Date().toISOString(),
       sourceTrajectoryCount: validTrajectories.length,
       // 当前构建结果只能作为候选；由赛道管理器显式提升为活跃参考几何。

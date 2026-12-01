@@ -11,7 +11,7 @@ import {
   buildRouteBook,
   validateTrackQuality
 } from '../track-builder.js';
-import { simplifyRDP } from '../utils/rdp.js';
+import { simplifyRecordedTrajectory } from '../utils/rdp.js';
 import {
   sessionsDirExists,
   listSummaryFileNamesSync,
@@ -42,6 +42,7 @@ export function persistTrackChanges(id, trackDetail, memoryPatch = null, { repla
 
 /** 弯道编辑（拆分 / 拉扯边界）后统一：重建路书 → 落盘 → 同步内存缓存 */
 export function persistTrackTurns(id, trackDetail) {
+  delete trackDetail.geometryCandidate;
   trackDetail.routeBook = buildRouteBook(trackDetail.centerline, trackDetail.turns, trackDetail.centerline);
   trackDetail.updatedAt = new Date().toISOString();
   return persistTrackChanges(id, trackDetail, {
@@ -126,7 +127,7 @@ export function getTrackDetail(id) {
 export function createTrack(rawBody) {
   const id = 'track_' + Date.now();
   const createdAt = new Date().toISOString();
-  const simplifiedPoints = simplifyRDP(rawBody.points || [], 0.25);
+  const simplifiedPoints = simplifyRecordedTrajectory(rawBody.points || [], 0.25);
 
   const trackDetail = {
     id,
@@ -134,7 +135,7 @@ export function createTrack(rawBody) {
     points: simplifiedPoints,
     pointCount: simplifiedPoints.length,
     length: rawBody.length || 0,
-    trajectories: rawBody.trajectories ? rawBody.trajectories.map((t) => simplifyRDP(t, 0.25)) : [simplifiedPoints],
+    trajectories: rawBody.trajectories ? rawBody.trajectories.map((t) => simplifyRecordedTrajectory(t, 0.25)) : [simplifiedPoints],
     trajectoryCount: rawBody.trajectories ? rawBody.trajectories.length : 1,
     centerline: rawBody.centerline || simplifiedPoints,
     turns: rawBody.turns || [],

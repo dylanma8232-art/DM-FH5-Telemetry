@@ -1,4 +1,7 @@
+import { findNearestIndex } from '../../utils/pacePosition';
+import { TurnIcon } from './TurnIcon';
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { speechManager, SPEECH_PRIORITY_TURN } from '../../utils/speechQueue';
 import { PaceNoteExport } from './PaceNoteExport';
 import { api } from '../../services/api';
 import { useTelemetryValue } from '../../hooks/useTelemetrySelector';
@@ -106,7 +109,7 @@ function generatePaceNotes(trackData) {
       const recGear = recSpeed > 0 ? recommendGearForSpeed(recSpeed) : null;
       const dirLabel = turn.direction === 'left' ? '左' : '右';
       
-      const wrcNumber = turn.wrcNumber || turn.severity || 0;
+      const wrcNumber = (turn.isLockedByUser ? turn.severity : turn.wrcNumber) || turn.severity || TURN_TYPE_LABELS[turn.turnType || turn.type] || 0;
       const wrcLabel = wrcNumber > 0 ? `${dirLabel}${wrcNumber}` : '';
 
       // 计算刹车点距离弯道的距离（利用 suggestedBrakePoint 和弯道 index）
@@ -166,7 +169,7 @@ function generatePaceNotes(trackData) {
         wrcLabel,
         severity: wrcNumber || 3,
         angle: turn.angle,
-        turnType: turn.type,
+        turnType: Number(wrcNumber) === 1 ? 'hairpin' : (turn.isLockedByUser ? turn.type : turn.turnType || turn.type),
         turnTypeLabel: TURN_TYPE_LABELS[turn.type] || turn.type,
         entrySpeed: turn.entrySpeed || turn.bestEntrySpeed || 0,
         recommendedGear: recGear,
@@ -333,22 +336,7 @@ function generatePaceNotes(trackData) {
 /**
  * 找到当前位置最近的中心线索引
  */
-function findNearestIndex(position, centerline) {
-  if (!position || !centerline || centerline.length === 0) return -1;
-  let minDist = Infinity;
-  let nearestIdx = 0;
-  for (let i = 0; i < centerline.length; i++) {
-    const p = centerline[i];
-    const dx = position.x - p.x;
-    const dz = position.z - p.z;
-    const dist = dx * dx + dz * dz;
-    if (dist < minDist) {
-      minDist = dist;
-      nearestIdx = i;
-    }
-  }
-  return nearestIdx;
-}
+
 
 /**
  * 获取弯道方向箭头字符
@@ -372,44 +360,6 @@ function getWrcLabel(note) {
 }
 
 // ==================== 路书条目子组件 ====================
-
-/** 动态 SVG 弯道图形 */
-function TurnIcon({ direction, severity }) {
-  const isLeft = direction === 'left';
-  const sevNum = parseInt(severity, 10) || 3; // 1 to 6
-  
-  // 颜色根据严重度区分：1-2红，3-4橙，5-6绿
-  let strokeColor = '#3fb950'; // 5, 6
-  if (sevNum <= 2) strokeColor = '#f85149'; // 1, 2
-  else if (sevNum <= 4) strokeColor = '#f0883e'; // 3, 4
-
-  let pathD = '';
-  if (sevNum === 1) {
-    // 发卡弯 (U-turn)
-    pathD = isLeft 
-      ? "M 16,20 L 16,10 A 4,4 0 0,0 8,10 L 8,20" 
-      : "M 8,20 L 8,10 A 4,4 0 0,1 16,10 L 16,20";
-  } else if (sevNum === 2) {
-    // 急弯 (90-deg angle)
-    pathD = isLeft
-      ? "M 18,20 L 18,10 L 6,10 M 10,6 L 6,10 L 10,14"
-      : "M 6,20 L 6,10 L 18,10 M 14,6 L 18,10 L 14,14";
-  } else {
-    // 3-6 弧弯：严重度越低，弯度越小，越直
-    const curveAmount = 24 - (sevNum * 2.5); // severity 3 => 16.5, severity 6 => 9
-    if (isLeft) {
-      pathD = `M 17,20 Q 17,11 ${17 - curveAmount},9 M ${21 - curveAmount},12 L ${17 - curveAmount},9 L ${20 - curveAmount},6`;
-    } else {
-      pathD = `M 7,20 Q 7,11 ${7 + curveAmount},9 M ${3 + curveAmount},12 L ${7 + curveAmount},9 L ${4 + curveAmount},6`;
-    }
-  }
-
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ color: strokeColor, flexShrink: 0 }} stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-      <path d={pathD} />
-    </svg>
-  );
-}
 
 /** 弯道路书条目 - WRC简化版 */
 function TurnNoteItem({ note, isActive, isNext, currentSpeed }) {
@@ -460,7 +410,7 @@ function TurnNoteItem({ note, isActive, isNext, currentSpeed }) {
 
       {/* 动态弯道图片图示 */}
       {note.direction && (
-        <TurnIcon direction={note.direction} severity={severityVal} />
+        <TurnIcon direction={note.direction} severity={severityVal} turnType={note.turnType} />
       )}
 
       {/* WRC编号（核心） */}
@@ -589,6 +539,9 @@ export function PaceNotesPanel({
 
   // 1. 已播报弯道索引管理
   const broadcastedTurnsInLapRef = useRef(new Set());
+  const previousLap = useRef(null);
+  const previousLapTime = useRef(null);
+  const { lapNumber, currentLap } = liveTelemetry;
   const prevNearestIdxRef = useRef(-1);
   const pauseTimerRef = useRef(null);
   // P8：记录最近一次收到遥测包的时间，供单例静音计时器判断是否真的静音
@@ -624,18 +577,18 @@ export function PaceNotesPanel({
     return getDistanceBetween(start, end);
   };
 
-  // 4. 判定弯道是否在车辆前方 (环线逻辑)
-  const isTurnAhead = (turnIdx, currentIdx, totalPoints) => {
-    let diff = turnIdx - currentIdx;
-    if (diff < 0) diff += totalPoints;
-    return diff < totalPoints / 2;
-  };
-
   // 赛道切换时重置状态
   useEffect(() => {
     setActiveTurnIdx(-1);
+    previousLap.current = null;
+    previousLapTime.current = null;
     broadcastedTurnsInLapRef.current.clear();
     prevNearestIdxRef.current = -1;
+    return () => {
+      clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+      speechManager.cancelTurns();
+    };
   }, [trackData?.id]);
 
   // 生成路书数据
@@ -655,7 +608,7 @@ export function PaceNotesPanel({
       return;
     }
 
-    const nearestIdx = findNearestIndex(position, trackData.centerline);
+    const nearestIdx = findNearestIndex(position, trackData.centerline, prevNearestIdxRef.current, trackData.isLoop);
     if (nearestIdx < 0) return;
 
     const centerlineLength = trackData.centerline.length;
@@ -673,9 +626,7 @@ export function PaceNotesPanel({
             return;
           }
           pauseTimerRef.current = null;
-          import('../../utils/speechQueue').then(m => {
-            m.speechManager.cancelCurrent();
-          });
+          speechManager.cancelTurns();
         }, wait);
       };
       armIdleTimer(1000);
@@ -686,31 +637,25 @@ export function PaceNotesPanel({
         broadcastedTurnsInLapRef.current.clear();
       }
       prevNearestIdxRef.current = -1;
-      import('../../utils/speechQueue').then(m => {
-        m.speechManager.cancelCurrent();
-      });
-    } else if (prevNearestIdxRef.current !== -1) {
+      speechManager.cancelTurns();
+    } else if (Number.isInteger(lapNumber) && previousLap.current !== null && lapNumber !== previousLap.current) {
+      broadcastedTurnsInLapRef.current.clear();
+      speechManager.cancelTurns();
+    } else if (prevNearestIdxRef.current >= 0) {
       const indexDiff = nearestIdx - prevNearestIdxRef.current;
-      
-      // B1. 检测跨越终点 (新一圈)
-      if (indexDiff < -centerlineLength / 2) {
-        broadcastedTurnsInLapRef.current.clear();
-      } 
-      // B2. 检测时间回溯 (Rewind)
-      else if (indexDiff < -80 && indexDiff > -centerlineLength / 2) {
-        console.log(`[路书播报] 侦测到回溯: nearestIdx ${prevNearestIdxRef.current} -> ${nearestIdx}`);
-        const toClear = [];
-        for (const turnIdxGlobal of broadcastedTurnsInLapRef.current) {
-          const turn = turnNotes[turnIdxGlobal];
-          if (turn && isTurnAhead(turn.index, nearestIdx, centerlineLength)) {
-            toClear.push(turnIdxGlobal);
-          }
+      const rewind = Number.isFinite(currentLap) && Number.isFinite(previousLapTime.current)
+        ? currentLap < previousLapTime.current - 0.5
+        : indexDiff < -80 && indexDiff > -centerlineLength / 2;
+      if (rewind) {
+        speechManager.cancelTurns();
+        for (const idx of broadcastedTurnsInLapRef.current) {
+          if (turnNotes[idx]?.index >= nearestIdx) broadcastedTurnsInLapRef.current.delete(idx);
         }
-        toClear.forEach(idx => broadcastedTurnsInLapRef.current.delete(idx));
-        console.log(`[路书播报] 已重置前方弯道播报状态:`, toClear);
       }
     }
-    prevNearestIdxRef.current = nearestIdx;
+    previousLap.current = isRaceOn && Number.isInteger(lapNumber) ? lapNumber : null;
+    previousLapTime.current = isRaceOn ? currentLap : null;
+    prevNearestIdxRef.current = isRaceOn ? nearestIdx : -1;
 
     // --- C. 寻找下一个要高亮/激活的弯道 (UI高亮逻辑保持原样) ---
     let nextForwardIdx = -1;
@@ -743,7 +688,7 @@ export function PaceNotesPanel({
 
       if (isApproaching && !hasPassed) {
         setActiveTurnIdx(nextForwardIdx);
-        const next = nextForwardIdx + 1 < turnNotes.length ? nextForwardIdx + 1 : 0;
+        const next = nextForwardIdx + 1 < turnNotes.length ? nextForwardIdx + 1 : (trackData.isLoop ? 0 : -1);
         setNextTurnIdx(next);
         setScrollToActive(true);
       } else {
@@ -765,9 +710,9 @@ export function PaceNotesPanel({
       if (nextForwardIdx !== -1) {
         for (let offset = 0; offset < turnNotes.length; offset++) {
           const rawIdx = nextForwardIdx + offset;
-          if (!trackData.isLoop && rawIdx >= turnNotes.length) break;
+          if (rawIdx >= turnNotes.length) break;
           const candidateIdx = rawIdx % turnNotes.length;
-          if (!broadcastedTurnsInLapRef.current.has(candidateIdx)) {
+          if (turnNotes[candidateIdx].index >= nearestIdx && !broadcastedTurnsInLapRef.current.has(candidateIdx)) {
             nextUnspokenIdx = candidateIdx;
             break;
           }
@@ -779,42 +724,29 @@ export function PaceNotesPanel({
         const targetIdx = nextTurn.startIdx !== undefined ? nextTurn.startIdx : nextTurn.index;
 
         // 计算车辆与该弯道入口的物理距离
-        const distToEntry = getForwardDistance(nearestIdx, targetIdx);
+        const distToEntry = targetIdx <= nearestIdx && nearestIdx <= nextTurn.index ? 0 : getForwardDistance(nearestIdx, targetIdx);
 
         // 动态提前量：当前车速(m/s) × 提前秒数；低速保底 85 米防止过晚才播
         const previewDistance = Math.max(85, (currentSpeed / 3.6) * SPEECH_LOOKAHEAD_SECONDS);
 
         if (distToEntry <= previewDistance) {
-          let text = getWrcLabel(nextTurn);
-
-          // 复合弯连贯播报：链式合并所有与前一弯直道距离不足 120 米的后续弯，
-          // 连续弯不再逐句抢播，合并为“左3，接右4，接左2”一句连贯播完。
-          // 限制遍历至单圈上限并记录已访问弯道，避免闭合环形赛道死循环。
-          const cascadeIdxs = getCascadedTurnIndices(turnNotes, nextUnspokenIdx, trackData.isLoop === true);
-          for (const cascadeNextIdx of cascadeIdxs) {
-            text += `，接${getWrcLabel(turnNotes[cascadeNextIdx])}`;
+          const group = [nextUnspokenIdx];
+          for (const idx of getCascadedTurnIndices(turnNotes, nextUnspokenIdx, false)) {
+            if (group.length === 3 || broadcastedTurnsInLapRef.current.has(idx)) break;
+            group.push(idx);
           }
-
-          // 地形与坡度描述
-          if (nextTurn.crest === 'jump') text += '，飞跳';
-          else if (nextTurn.crest === 'crest') text += '，过坡';
-
-          // 自定义语音备注
-          if (nextTurn.customNote) {
-            text += `，${nextTurn.customNote}`;
+          const text = group.map(idx => {
+            const note = turnNotes[idx];
+            const terrain = note.crest === 'jump' ? '飞跳' : note.crest === 'crest' ? '过坡' : '';
+            return [getWrcLabel(note), terrain, note.customNote].filter(Boolean).join('，');
+          }).join('，接');
+          if (speechManager.speak(text, SPEECH_PRIORITY_TURN, { source: 'paceNotes', turns: group.map(idx => turnNotes[idx]) })) {
+            group.forEach(idx => broadcastedTurnsInLapRef.current.add(idx));
           }
-
-          import('../../utils/speechQueue').then(m => {
-            // 语音忙碌或被高优先级警告打断时，保持未播报状态，让后续遥测重试。
-            if (m.speechManager.speak(text, m.SPEECH_PRIORITY_TURN)) {
-              broadcastedTurnsInLapRef.current.add(nextUnspokenIdx);
-              cascadeIdxs.forEach(idx => broadcastedTurnsInLapRef.current.add(idx));
-            }
-          });
         }
       }
     }
-  }, [position, trackData, turnNotes, currentSpeed, isRaceOn, racePosition, gear]);
+  }, [position, trackData, turnNotes, currentSpeed, isRaceOn, racePosition, gear, lapNumber, currentLap]);
 
   // 自动滚动到当前激活弯道
   useEffect(() => {

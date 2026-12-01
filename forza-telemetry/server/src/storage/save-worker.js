@@ -6,7 +6,7 @@ import readline from 'readline';
 import path from 'path';
 import zlib from 'zlib';
 import { promisify } from 'util';
-import { simplifyRDP } from '../utils/rdp.js';
+import { simplifyRecordedTrajectory } from '../utils/rdp.js';
 import { buildTrackFromTrajectories, generateSectors } from '../track-builder.js';
 import { sqliteDb } from './sqlite-db.js';
 
@@ -218,13 +218,13 @@ async function main() {
       finalTrackId = trackId;
 
       // 精细简化新轨迹
-      const simplifiedNewTraj = simplifyRDP(positions, 0.25);
+      const simplifiedNewTraj = simplifyRecordedTrajectory(positions, 0.25);
       const existingTrajectories = trackDetail.trajectories || [trackDetail.points || []];
       existingTrajectories.push(simplifiedNewTraj);
 
       // 对历史轨迹进行简化，最多保留 5 条
       for (let i = 0; i < existingTrajectories.length - 1; i++) {
-        existingTrajectories[i] = simplifyRDP(existingTrajectories[i], 0.25);
+        existingTrajectories[i] = simplifyRecordedTrajectory(existingTrajectories[i], 0.25);
       }
       const trimmed = trimTrajectories(existingTrajectories, 5);
 
@@ -286,9 +286,10 @@ async function main() {
     // 普通模式：生成新赛道
     const newTrackId = 'track_' + Date.now();
     finalTrackId = newTrackId;
-    const simplifiedTraj = simplifyRDP(positions, 0.25);
-    const trackLength = calculateTrackLength(simplifiedTraj);
+    const simplifiedTraj = simplifyRecordedTrajectory(positions, 0.25);
+
     const trackData = buildTrackFromTrajectories([simplifiedTraj]);
+    const trackLength = trackData?.length ?? calculateTrackLength(simplifiedTraj);
 
     const trackDetail = {
       id: newTrackId,

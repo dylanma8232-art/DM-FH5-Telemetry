@@ -306,6 +306,7 @@ router.put('/:id/turns/:index/speedHint', express.json(), asyncHandler(async (re
   trackDetail.turns[idx].speedHint = req.body.speedHint || '';
   trackDetail.updatedAt = new Date().toISOString();
 
+  delete trackDetail.geometryCandidate;
   persistTrackChanges(id, trackDetail, { updatedAt: trackDetail.updatedAt });
 
   res.json({ status: 'ok', turnIndex: idx, speedHint: trackDetail.turns[idx].speedHint });
@@ -333,6 +334,7 @@ router.put('/:id/turns', express.json(), asyncHandler(async (req, res) => {
     trackDetail.deletedTurns = req.body.deletedTurns;
   }
 
+  delete trackDetail.geometryCandidate;
   trackDetail.turns = newTurns;
   trackDetail.updatedAt = new Date().toISOString();
 
@@ -359,6 +361,20 @@ router.put('/:id/turns', express.json(), asyncHandler(async (req, res) => {
 
 
 
+function retainTurnEdits(updated, original, locked) {
+  if (!updated) return updated;
+  for (const field of ['customNote', 'speedHint']) {
+    if (original[field] !== undefined) updated[field] = original[field];
+  }
+  if (locked || original.isLockedByUser) {
+    for (const field of ['direction', 'severity', 'wrcNumber', 'type', 'turnType', 'turnCategory', 'name', 'camber', 'crest']) {
+      if (original[field] !== undefined) updated[field] = original[field];
+    }
+  }
+  updated.isLockedByUser = true;
+  return updated;
+}
+
 // 高级编辑器：在顶点拆分一个弯道
 router.post('/:id/turns/split', express.json(), asyncHandler(async (req, res) => {
   const id = req.params.id;
@@ -380,6 +396,8 @@ router.post('/:id/turns/split', express.json(), asyncHandler(async (req, res) =>
 
   if (!t1 || !t2) return res.status(400).json({ error: 'Failed to split turn' });
 
+  retainTurnEdits(t1, t, trackDetail.isPaceNoteLocked);
+  t2.isLockedByUser = true;
   trackDetail.turns.splice(index, 1, t1, t2);
 
 
@@ -410,12 +428,12 @@ router.put('/:id/turns/:index/bounds', express.json(), asyncHandler(async (req, 
   if (index > 0 && startIdx <= trackDetail.turns[index - 1].endIdx) {
     trackDetail.turns[index - 1].endIdx = Math.max(0, startIdx - 1);
     const updatedPrev = calculateTurnAttributes(trackDetail.centerline, trackDetail.turns[index - 1].startIdx, trackDetail.turns[index - 1].endIdx, trackDetail.turns[index - 1].id);
-    if (updatedPrev) trackDetail.turns[index - 1] = updatedPrev;
+    if (updatedPrev) trackDetail.turns[index - 1] = retainTurnEdits(updatedPrev, trackDetail.turns[index - 1], trackDetail.isPaceNoteLocked);
   }
   if (index < trackDetail.turns.length - 1 && endIdx >= trackDetail.turns[index + 1].startIdx) {
     trackDetail.turns[index + 1].startIdx = Math.min(trackDetail.centerline.length - 1, endIdx + 1);
     const updatedNext = calculateTurnAttributes(trackDetail.centerline, trackDetail.turns[index + 1].startIdx, trackDetail.turns[index + 1].endIdx, trackDetail.turns[index + 1].id);
-    if (updatedNext) trackDetail.turns[index + 1] = updatedNext;
+    if (updatedNext) trackDetail.turns[index + 1] = retainTurnEdits(updatedNext, trackDetail.turns[index + 1], trackDetail.isPaceNoteLocked);
   }
 
   const updatedT = calculateTurnAttributes(trackDetail.centerline, startIdx, endIdx, t.id);
@@ -424,7 +442,7 @@ router.put('/:id/turns/:index/bounds', express.json(), asyncHandler(async (req, 
     invalidateTrackDetailCache(id);
     return res.status(400).json({ error: 'Failed to recalculate bounds' });
   }
-  if (t.customNote) updatedT.customNote = t.customNote;
+  retainTurnEdits(updatedT, t, trackDetail.isPaceNoteLocked);
 
   trackDetail.turns[index] = updatedT;
 
@@ -612,6 +630,7 @@ router.post('/:id/turns/merge', express.json(), (req, res) => {
     return res.status(500).json({ error: 'Failed to calculate merged turn attributes' });
   }
 
+  delete trackDetail.geometryCandidate;
   mergedTurn.customNote = [t1.customNote, t2.customNote].filter(Boolean).join(' | ');
   mergedTurn.isLockedByUser = true;
   mergedTurn.id = t1.id;

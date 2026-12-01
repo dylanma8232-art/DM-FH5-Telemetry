@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { TrackReliefPreview, hasTrackElevation } from './track/TrackReliefPreview';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { EmptyState } from '../shared/EmptyState';
 import { toast } from '../shared/Toast';
@@ -164,6 +165,7 @@ export const TrackManagerPage = React.memo(function TrackManagerPage({ onNavigat
   // B13：停止录制后弹出「保存新赛道」对话框（不自动落库，需用户确认名称）
   const [saveRecordingDialog, setSaveRecordingDialog] = useState(null);
   const [editName, setEditName] = useState('');
+  const [reliefTrack, setReliefTrack] = useState(null);
   const canvasRef = useRef(null);
   const animFrameRef = useRef(null);
   const mapContextRef = useRef({});
@@ -1525,6 +1527,9 @@ export const TrackManagerPage = React.memo(function TrackManagerPage({ onNavigat
     return list;
   })();
   const selectedTrackData = selectedTrack ? tracks[selectedTrack] : null;
+  const reliefPoints = selectedTrackData?.centerline?.length ? selectedTrackData.centerline : (selectedTrackData?.points?.length ? selectedTrackData.points : selectedTrackData?.trajectories?.[0]);
+  const elevationAvailable = useMemo(() => hasTrackElevation(reliefPoints), [reliefPoints]);
+  const showRelief = Boolean(selectedTrack && reliefTrack === selectedTrack && elevationAvailable);
 
   // Round 2: 排序箭头指示
   // Round 7: 相对时间格式化
@@ -1677,7 +1682,10 @@ export const TrackManagerPage = React.memo(function TrackManagerPage({ onNavigat
         }}>
           {selectedTrack && (
             <>
-              {selectedTrackData?.geometryCandidate && (
+              <button style={showRelief ? btnPrimarySmallStyle : btnSmallStyle} disabled={!elevationAvailable}
+                title={elevationAvailable ? '切换赛道视角' : '赛道缺少有效高度'} aria-pressed={showRelief}
+                onClick={() => setReliefTrack(showRelief ? null : selectedTrack)}>{showRelief ? '返回俯视图' : '立体预览'}</button>
+              {!showRelief && selectedTrackData?.geometryCandidate && (
                 <button onClick={() => setShowCandidate(value => !value)} style={showCandidate ? btnPrimarySmallStyle : btnSmallStyle}>
                   {showCandidate ? '隐藏候选' : '显示候选'}
                 </button>
@@ -1687,10 +1695,10 @@ export const TrackManagerPage = React.memo(function TrackManagerPage({ onNavigat
               <button onClick={() => exportRouteBookTXT(selectedTrack)} style={btnSmallStyle}>导出路书TXT</button>
             </>
           )}
-          <button onClick={resetView} style={btnSmallStyle}>重置视图</button>
+          {!showRelief && <><button onClick={resetView} style={btnSmallStyle}>重置视图</button>
           <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
             {Math.round(transform.scale * 100)}%
-          </span>
+          </span></>}
         </div>
 
         <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
@@ -1712,6 +1720,7 @@ export const TrackManagerPage = React.memo(function TrackManagerPage({ onNavigat
                 onDoubleClick={handleDoubleClick}
                 onMouseLeave={handleMouseUp}
               />
+              {showRelief && <TrackReliefPreview key={selectedTrack} points={reliefPoints} turns={selectedTrackData.turns} editingTurnIndex={editingTurnIndex} />}
               {/* 悬浮缩放按钮组 */}
               <div style={{
                 position: 'absolute',

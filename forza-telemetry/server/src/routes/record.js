@@ -403,7 +403,7 @@ const DATA_DIR = stateManager.DATA_DIR;
             }
           }
 
-          if (nowTime - lastAutoPositionSaveTime >= 100) {
+          if (nowTime - lastAutoPositionSaveTime >= 100 || autoRacePositions.at(-1)?.lapNum !== currLapNum) {
             autoRacePositions.push(extractTrackPoint(telemetry));
             lastAutoPositionSaveTime = nowTime;
           }
@@ -595,7 +595,7 @@ const DATA_DIR = stateManager.DATA_DIR;
             }
           }
 
-          if (nowTime - lastManualPositionSaveTime >= 100) {
+          if (nowTime - lastManualPositionSaveTime >= 100 || manualRacePositions.at(-1)?.lapNum !== currLapNum) {
             manualRacePositions.push(extractTrackPoint(telemetry));
             lastManualPositionSaveTime = nowTime;
           }

@@ -23,7 +23,7 @@ export function resampleCenterline(traj, interval = 2.0) {
       resampled.push({
         ...from,
         x: from.x + dx * ratio,
-        y: (from.y || 0) + ((to.y || 0) - (from.y || 0)) * ratio,
+        y: Number.isFinite(from.y) && Number.isFinite(to.y) ? from.y + (to.y - from.y) * ratio : undefined,
         z: from.z + dz * ratio,
         yaw: yawA + yawDelta * ratio,
         s: resampled.length * interval
@@ -89,6 +89,7 @@ export function smoothCenterline(centerline, iterations = 5) {
       const suspRR = (p1.suspRR !== undefined ? p1.suspRR : 0.5) * (1 - t) + (p2.suspRR !== undefined ? p2.suspRR : 0.5) * t;
       pts.push({
         ...p1,
+        y: Number.isFinite(p1.y) && Number.isFinite(p2.y) ? p1.y + (p2.y - p1.y) * t : undefined,
         x,
         z,
         yaw,

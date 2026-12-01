@@ -1,116 +1,33 @@
-export /**
- * 环道闭合修复：检测首尾重叠并截断尾巴
- * 问题：中心线在起跑线区域来回折叠，产生自交叉
- * 修复：找到中心线第一次回到起点的位置，截断之后的尾巴
- * @param {Array} centerline - 中心线
- * @returns {Array} 修复后的中心线
- */
-function fixLoopClosure(centerline) {
-  if (!centerline || centerline.length < 50) return centerline;
-  const first = centerline[0];
-  const last = centerline[centerline.length - 1];
-  const endGap = Math.sqrt((first.x - last.x) ** 2 + (first.z - last.z) ** 2);
-
-  // 只处理环道（首尾距离<50米）
-  if (endGap >= 50) return centerline;
-
-  // 从第10%位置开始找中心线第一次回到起点附近的位置
-  // （跳过起点附近的噪声）
-  const minSearchIdx = Math.floor(centerline.length * 0.1);
-  let returnIdx = -1;
-  for (let i = minSearchIdx; i < centerline.length - 1; i++) {
-    const dist = Math.sqrt((centerline[i].x - first.x) ** 2 + (centerline[i].z - first.z) ** 2);
-    if (dist < 15) {
-      returnIdx = i;
-      break;
-    }
-  }
-
-  // 如果没有找到回到起点的位置，不需要修复
-  if (returnIdx === -1) return centerline;
-
-  // 如果截断点太靠近起点（<30%），不需要修复
-  if (returnIdx < centerline.length * 0.3) return centerline;
-
-  // 截断尾巴，保留干净的中心线
-  const tailSize = centerline.length - returnIdx;
-  console.log(`[环道闭合修复] 中心线在点${returnIdx}回到起点，截断尾部${tailSize}个点`);
-  const result = centerline.slice(0, returnIdx + 1);
-
-  // 强制首尾闭合
-  result.push({
-    ...first,
-    x: first.x,
-    z: first.z,
-    y: first.y
-  });
-  return result;
+// 输入已经按游戏圈号切出一圈，只闭合最后一段；立体交叉点可以出现在圈中任何位置。
+export function fixLoopClosure(points) {
+  if (!points?.length) return points;
+  const a = points[0], b = points.at(-1);
+  if (a.x === b.x && a.z === b.z && a.y === b.y) return points;
+  return [...points, { ...a, s: (b.s || 0) + Math.hypot(b.x - a.x, b.z - a.z) }];
 }
 
-/**
- * 使用游戏提供的lapNum变更点作为闭合点提取单圈
- * 当lapNum从N变成N+1时，那个点就是闭合点（一圈结束）
- * @param {Array} positions - 轨迹点数组
- * @returns {Object} { isLoop: boolean, singleLap: Array, method: string }
- */
-
-export /**
- * 使用游戏提供的lapNum变更点作为闭合点提取单圈
- * 当lapNum从N变成N+1时，那个点就是闭合点（一圈结束）
- * @param {Array} positions - 轨迹点数组
- * @returns {Object} { isLoop: boolean, singleLap: Array, method: string }
- */
-function detectLoopAndExtractSingleLap(positions) {
-  if (!positions || positions.length < 100) {
-    return {
-      isLoop: false,
-      singleLap: positions,
-      method: 'none'
-    };
-  }
-
-  // ★ 使用游戏提供的lapNum变更点作为闭合点
-  // 当lapNum从N变成N+1时，那个点就是闭合点（一圈结束）
-  const lapChanges = [];
-  for (let i = 1; i < positions.length; i++) {
-    const prevLap = positions[i - 1].lapNum || 0;
-    const currLap = positions[i].lapNum || 0;
-    if (currLap > prevLap) {
-      lapChanges.push({
-        idx: i,
-        fromLap: prevLap,
-        toLap: currLap
-      });
+export function detectLoopAndExtractSingleLap(points) {
+  const open = { isLoop: false, singleLap: points, method: 'none' };
+  if (!points?.length) return open;
+  let start = 0;
+  let best = null;
+  let bestRank = 0;
+  let anchored = false;
+  for (let i = 1; i < points.length; i++) {
+    const lap = points[i].lapNum, previous = points[i - 1].lapNum;
+    if (lap === previous) continue;
+    const crossed = Number.isInteger(previous) && lap === previous + 1;
+    const a = points[start], b = points[i];
+    const gap = Math.hypot(b.x - a.x, b.z - a.z, (b.y ?? 0) - (a.y ?? 0));
+    const rank = anchored ? 2 : 1;
+    if (crossed && i - start >= 3 && gap < 45 && rank > bestRank) {
+      best = points.slice(start, i + 1);
+      bestRank = rank;
     }
+    start = i;
+    anchored = crossed;
   }
-
-  // 如果有圈数变更，直接用变更点提取单圈
-  if (lapChanges.length >= 1) {
-    // 选择中间的变更点（避免第一圈和最后一圈）
-    const targetIdx = Math.min(Math.floor(lapChanges.length / 2), lapChanges.length - 1);
-    const change = lapChanges[targetIdx];
-
-    // 找到这一圈的开始位置（上一个变更点或起点）
-    const startIdx = targetIdx > 0 ? lapChanges[targetIdx - 1].idx : 0;
-    let singleLap = positions.slice(startIdx, change.idx);
-    if (singleLap.length >= 50) {
-      // 环道缝合：将首尾两端平滑连接，抹平起跑线处的物理裂口
-      singleLap = stitchLoopTrajectory(singleLap);
-      console.log(`[环道检测] 使用lapNum变更点: 圈${change.fromLap}→${change.toLap}在点${change.idx}, 单圈${singleLap.length}点 (从点${startIdx}到${change.idx})`);
-      return {
-        isLoop: true,
-        singleLap: singleLap,
-        method: 'lapNum'
-      };
-    }
-  }
-
-  // 没有lapNum变更，说明是点对点赛道（只跑了一圈或没跑完）
-  return {
-    isLoop: false,
-    singleLap: positions,
-    method: 'none'
-  };
+  return best ? { isLoop: true, singleLap: best, method: 'lapNum' } : open;
 }
 
 /**
@@ -192,7 +109,7 @@ function densifyTrajectory(traj, maxDist = 2.0) {
         dense.push({
           ...p1,
           x: p1.x + dx * ratio,
-          y: (p1.y || 0) + dy * ratio,
+          y: Number.isFinite(p1.y) && Number.isFinite(p2.y) ? p1.y + dy * ratio : undefined,
           z: p1.z + dz * ratio,
           yaw: (p1.yaw || 0) + ((p2.yaw || 0) - (p1.yaw || 0)) * ratio,
           speed: (p1.speed || 0) + ((p2.speed || 0) - (p1.speed || 0)) * ratio,

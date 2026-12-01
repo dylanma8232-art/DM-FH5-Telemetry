@@ -78,3 +78,18 @@ export function simplifyRDP(points, epsilon = 0.2) {
   }
   return result;
 }
+
+// 圈界两侧保留原始样本，长直道保留中间锚点，避免简化后被当作传送。
+export function simplifyRecordedTrajectory(points, epsilon = 0.25) {
+  if (!points?.length) return [];
+  const result = [];
+  let start = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[start], p = points[i];
+    if (p.lapNum !== points[i - 1].lapNum || Math.hypot(p.x - a.x, p.z - a.z) >= 60) {
+      for (const kept of simplifyRDP(points.slice(start, i), epsilon)) result.push(kept);
+      start = i;
+    }
+  }
+  return result.concat(simplifyRDP(points.slice(start), epsilon));
+}

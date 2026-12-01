@@ -47,67 +47,66 @@ export function detectTurnsEnhanced(centerline) {
 
   // 3. 同向折点合并算法 (宏观测绘法防碎裂)
   if (rdpTurns.length === 0) return [];
-  let currentTurnStartIdx = rdpTurns[0].idx;
-  let currentTurnEndIdx = rdpTurns[0].idx;
-  let currentDirection = rdpTurns[0].direction;
-  for (let i = 1; i < rdpTurns.length; i++) {
-    const curr = rdpTurns[i];
-    const distToLast = Math.sqrt(Math.pow(centerline[curr.idx].x - centerline[currentTurnEndIdx].x, 2) + Math.pow(centerline[curr.idx].z - centerline[currentTurnEndIdx].z, 2));
-    if (curr.direction === currentDirection) {
-      if (distToLast < 200) {
-        // 同向且距离近，正常延长当前弯道
-        currentTurnEndIdx = curr.idx;
-      } else {
-        // 距离太远，视为脱节，结算当前弯道
-        if (currentTurnEndIdx - currentTurnStartIdx > 4) {
-          const turnObj = calculateTurnAttributes(centerline, currentTurnStartIdx, currentTurnEndIdx, 'T' + turnCount);
-          if (turnObj) {
-            turns.push(turnObj);
-            turnCount++;
-          }
-        }
-        currentTurnStartIdx = curr.idx;
-        currentTurnEndIdx = curr.idx;
-        currentDirection = curr.direction;
+  // 骨架只提供候选折点。沿真实曲率找边界，保留折点外的进出弯角度。
+  let first = rdpTurns[0];
+  let last = first;
+  const finish = () => {
+    let start = first.idx;
+    let end = last.idx;
+    const inBend = idx => -centerline[idx].kappa * first.direction > 0.002;
+    while (start > 0 && inBend(start)) start--;
+    while (end + 1 < centerline.length && inBend(end)) end++;
+    start = Math.max(start, (turns.at(-1)?.endIdx ?? -1) + 1);
+    if (end - start < 2) return;
+    const turn = calculateTurnAttributes(centerline, start, end, 'T' + turnCount);
+    if (!turn) return;
+    // 大范围同向转弯可能覆盖整个椭圆。以中段最缓的几何区分开两个弯心。
+    if (turn.angle > 270 && end - start >= 20) {
+      let split = Math.floor((start + end) / 2);
+      let lowest = Infinity;
+      const margin = Math.ceil((end - start) / 4);
+      for (let i = start + margin; i <= end - margin; i++) {
+        const bend = Math.abs(centerline[i + 3].yaw - centerline[i - 3].yaw);
+        const change = Math.abs(Math.atan2(Math.sin(bend), Math.cos(bend)));
+        if (change < lowest) { lowest = change; split = i; }
       }
-    } else {
-      // 遇到反向偏转！判断是轻微抖动还是真正的 S 弯
-      // 如果发生在高频密集区 (<15米) 且 偏转角度很小 (<15度)
-      if (distToLast < 25 && curr.deg < 15) {
-        // 这仅仅是车手的微操反打方向，或者地图的微小颠簸。
-        // 上帝视角：忽略它，不结算当前大弯。只是不把它当做 endIdx 更新。
-        // （相当于平滑越过）
-      } else {
-        // 真正的反向弯，或者是长直道后的反向入弯，立即阻断合并！
-        if (currentTurnEndIdx - currentTurnStartIdx > 4) {
-          const turnObj = calculateTurnAttributes(centerline, currentTurnStartIdx, currentTurnEndIdx, 'T' + turnCount);
-          if (turnObj) {
-            turns.push(turnObj);
-            turnCount++;
-          }
-        }
-        currentTurnStartIdx = curr.idx;
-        currentTurnEndIdx = curr.idx;
-        currentDirection = curr.direction;
+      const firstHalf = calculateTurnAttributes(centerline, start, split, 'T' + turnCount);
+      const secondHalf = calculateTurnAttributes(centerline, split + 1, end, 'T' + (turnCount + 1));
+      if (firstHalf && secondHalf) {
+        turns.push(firstHalf, secondHalf);
+        turnCount += 2;
+        return;
       }
     }
-  }
-
-  // 结算最后一个弯道
-  if (currentTurnEndIdx - currentTurnStartIdx > 4) {
-    const turnObj = calculateTurnAttributes(centerline, currentTurnStartIdx, currentTurnEndIdx, 'T' + turnCount);
-    if (turnObj) {
-      turns.push(turnObj);
-      turnCount++;
+    turns.push(turn);
+    turnCount++;
+  };
+  for (const fragment of rdpTurns.slice(1)) {
+    let distance = 0;
+    let straight = 0;
+    let longestStraight = 0;
+    for (let j = last.idx + 1; j <= fragment.idx; j++) {
+      const a = centerline[j - 1], b = centerline[j];
+      const ds = Math.hypot(b.x - a.x, b.z - a.z);
+      distance += ds;
+      straight = Math.abs(b.kappa) < 0.002 ? straight + ds : 0;
+      longestStraight = Math.max(longestStraight, straight);
     }
+    if (fragment.direction !== first.direction && distance < 25 && fragment.deg < 15) continue;
+    if (fragment.direction !== first.direction || distance >= 200 || longestStraight >= 30) {
+      finish();
+      first = fragment;
+    }
+    last = fragment;
   }
+  finish();
 
   // S弯 组合识别
   for (let i = 0; i < turns.length - 1; i++) {
     const curr = turns[i];
     const next = turns[i + 1];
     const gapIdx = next.startIdx - curr.endIdx;
-    const gapDist = gapIdx * 2.0;
+    const gapDist = Number.isFinite(next.startS) && Number.isFinite(curr.endS) ? next.startS - curr.endS : gapIdx * 2.0;
     if (curr.direction !== next.direction && gapDist < 25.0) {
       curr.isChicane = true;
       next.isChicane = true;
@@ -259,10 +258,21 @@ export function calculateTurnAttributes(centerline, turnStartIdx, turnEndIdx, id
     }
   }
   let pt = centerline[apexIdx];
-  let yawStart = centerline[turnStartIdx].yaw || 0;
-  let yawEnd = centerline[turnEndIdx].yaw || 0;
-  let angleDiff = Math.abs(yawEnd - yawStart) * 180 / Math.PI;
-  if (angleDiff > 180) angleDiff = 360 - angleDiff;
+  let signedAngle = 0;
+  let lastHeading;
+  for (let step = 1; step < loopCount; step++) {
+    const a = centerline[(turnStartIdx + step - 1) % len];
+    const b = centerline[(turnStartIdx + step) % len];
+    if (a.x === b.x && a.z === b.z) continue;
+    const heading = Math.atan2(b.z - a.z, b.x - a.x);
+    if (lastHeading !== undefined) {
+      const delta = heading - lastHeading;
+      signedAngle += Math.atan2(Math.sin(delta), Math.cos(delta));
+    }
+    lastHeading = heading;
+  }
+  const angleDiff = Math.abs(signedAngle) * 180 / Math.PI;
+  if (!turnDirection) turnDirection = -Math.sign(signedAngle);
 
   // 离心侧倾侧向力补偿计算
   let totalCompRoll = 0;
@@ -335,7 +345,16 @@ export function calculateTurnAttributes(centerline, turnStartIdx, turnEndIdx, id
   }
   let severity = "";
   let type = "micro";
-  if (angleDiff >= 130.0) {
+  let physicalDistance = 0;
+  for (let step = 0; step < loopCount - 1; step++) {
+    const i = (turnStartIdx + step) % len;
+    const nextI = (i + 1) % len;
+    const dx = centerline[nextI].x - centerline[i].x;
+    const dz = centerline[nextI].z - centerline[i].z;
+    physicalDistance += Math.sqrt(dx * dx + dz * dz);
+  }
+  const meanRadius = physicalDistance / (angleDiff * Math.PI / 180 || 1);
+  if (angleDiff >= 130.0 && meanRadius < 60) {
     severity = "1";
     type = "hairpin";
   } else if (angleDiff >= 90.0) {
@@ -356,14 +375,6 @@ export function calculateTurnAttributes(centerline, turnStartIdx, turnEndIdx, id
   }
   let dirStr = turnDirection > 0 ? "右" : "左";
   let note = `${dirStr}${severity}`;
-  let physicalDistance = 0;
-  for (let step = 0; step < loopCount - 1; step++) {
-    const i = (turnStartIdx + step) % len;
-    const nextI = (i + 1) % len;
-    const dx = centerline[nextI].x - centerline[i].x;
-    const dz = centerline[nextI].z - centerline[i].z;
-    physicalDistance += Math.sqrt(dx * dx + dz * dz);
-  }
   let isLong = physicalDistance > 60 && angleDiff > 60;
   if (isLong) note += "长";
   let brakePointIdx = turnStartIdx - Math.floor(100 / 2); // roughly 100m before
@@ -449,6 +460,9 @@ export function mapOldTurnsToNewCenterline(oldTurns, centerline, isLoop = false)
       newT.crest = oldT.crest;         // 保留修改后的坡度起伏
       newT.name = oldT.name;
       newT.customNote = oldT.customNote;
+      for (const field of ['speedHint', 'type', 'turnType', 'wrcNumber']) {
+        if (oldT[field] !== undefined) newT[field] = oldT[field];
+      }
       newT.turnCategory = oldT.turnCategory;
       newT.isLockedByUser = oldT.isLockedByUser !== undefined ? oldT.isLockedByUser : true;
       if (oldT.isChicane) newT.isChicane = true;

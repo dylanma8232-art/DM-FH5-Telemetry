@@ -10,6 +10,28 @@ export const SPEECH_PRIORITY_LOW = 1;
 const QUEUE_MAX_LENGTH = 3;
 
 class SpeechQueueManager {
+  listeners = new Set();
+  activeTurns = null;
+  subscribe = listener => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  getActiveTurns = () => this.activeTurns;
+
+  updateActiveTurn(turns) {
+    if (this.activeTurns === turns) return;
+    this.activeTurns = turns;
+    this.listeners.forEach(listener => listener());
+  }
+
+  cancelTurns() {
+    this.queue = this.queue.filter(item => item.options.source !== 'paceNotes');
+    if (this.currentSource === 'paceNotes') {
+      this.cancelCurrent();
+      this._playNext();
+    }
+  }
+
   constructor() {
     this.isPlaying = false;
     this.currentPriority = 0; // 0为闲置，数值越大优先级越高
@@ -39,7 +61,7 @@ class SpeechQueueManager {
     const now = Date.now();
 
     // 防刷策略：相同文本在 1.5 秒内只能播报一次，避免如“严重打滑”在1秒内连续复读5遍
-    if (text === this.lastSpokenText && (now - this.lastSpokenTime < 1500)) {
+    if (options.source !== 'paceNotes' && text === this.lastSpokenText && (now - this.lastSpokenTime < 1500)) {
       return false;
     }
 
@@ -53,7 +75,7 @@ class SpeechQueueManager {
     if (this.isPlaying) {
       // 正在播报非极高优先级内容：新句排队，串行播完（新句不吞旧句）
       // 队列去重：同文本已在队列中则不再重复入队
-      if (this.queue.some(item => item.text === text)) {
+      if (options.source !== 'paceNotes' && this.queue.some(item => item.text === text && item.options.source === options.source)) {
         return true;
       }
       while (this.queue.length >= QUEUE_MAX_LENGTH) {
@@ -71,6 +93,7 @@ class SpeechQueueManager {
 
   _enqueueOrSpeak(text, priority, options, delay) {
     this.isPlaying = true;
+    this.currentSource = options.source;
     this.currentPriority = priority;
     this.lastSpokenText = text;
     this.lastSpokenTime = Date.now();
@@ -109,8 +132,17 @@ class SpeechQueueManager {
       utterance.voice = selectedVoice;
     }
 
+    utterance.lang = selectedVoice?.lang || 'zh-CN';
+    utterance.onstart = () => {
+      if (this.currentUtterance === utterance && options.source === 'paceNotes') {
+        this.updateActiveTurn(options.turns);
+      }
+    };
     const cleanUp = () => {
+      if (this.currentUtterance !== utterance) return;
+      this.updateActiveTurn(null);
       this.isPlaying = false;
+      this.currentSource = null;
       this.currentPriority = 0;
       this.currentUtterance = null;
       if (window._activeUtterances) {
@@ -126,7 +158,7 @@ class SpeechQueueManager {
     utterance.onend = cleanUp;
     utterance.onerror = cleanUp;
 
-    // 5秒强行超时自愈，防止语音引擎底层死锁
+    // 短句至少等待五秒，长句按字数和语速延长超时窗口。
     if (this.safeguardTimer) clearTimeout(this.safeguardTimer);
     this.safeguardTimer = setTimeout(() => {
       console.warn('[Speech] 语音播报触发保底超时自愈');
@@ -137,7 +169,7 @@ class SpeechQueueManager {
         }
       } catch (_) {}
       cleanUp();
-    }, 5000);
+    }, Math.max(5000, 2500 + text.length * 450 / utterance.rate));
 
     this.currentUtterance = utterance;
 
@@ -170,8 +202,11 @@ class SpeechQueueManager {
    */
   cancelCurrent() {
     if (window.speechSynthesis) {
+      this.currentUtterance = null;
+      this.updateActiveTurn(null);
       window.speechSynthesis.cancel();
       this.isPlaying = false;
+      this.currentSource = null;
       this.currentPriority = 0;
       if (window._activeUtterances) {
         window._activeUtterances.clear();
