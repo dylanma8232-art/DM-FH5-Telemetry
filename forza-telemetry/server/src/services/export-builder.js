@@ -48,10 +48,10 @@ function steerPct(raw) {
 }
 
 function frameTimeSeconds(frame, index) {
-  const base = Number(frame?.timestampMS);
+  const base = frame?.timestampMS;
   if (!Number.isFinite(base) || base < 0) return '';
-  const first = Number(frame?.__firstTimestampMS);
-  return Number.isFinite(first) ? (base - first) / 1000 : base / 1000;
+  const first = frame?.__firstTimestampMS;
+  return Number.isFinite(first) ? (base - first) / 1000 : '';
 }
 
 function csvCell(value) {
@@ -61,7 +61,7 @@ function csvCell(value) {
 
 export function buildSessionCsv(session) {
   const frames = Array.isArray(session?.data) ? session.data : [];
-  const firstTimestamp = frames.length ? Number(frames[0]?.timestampMS) : NaN;
+  const firstTimestamp = frames.find(f=>Number.isFinite(f.timestampMS))?.timestampMS;
   const lines = [CSV_COLUMNS.map(([title]) => csvCell(title)).join(',')];
   frames.forEach((frame, index) => {
     const view = { __firstTimestampMS: firstTimestamp, ...frame };
@@ -76,7 +76,7 @@ export function buildEnhancedCsv(session) {
   const samples = raw ? session.data : session.positions || [];
   const columns = [
     ['采样来源', () => raw ? '遥测帧' : '轨迹点'], ['游戏圈号', f => f.lapNumber ?? f.lapNum ?? f.lap],
-    ['时间戳(毫秒)', f => f.timestampMS ?? f.timestamp], ['速度(千米/小时)', f => f.speedKmh ?? (raw ? f.speed * 3.6 : f.speed)],
+    ['原始时间戳(毫秒)', f => f.timestampMS ?? f.timestamp], ['速度(千米/小时)', f => f.speedKmh ?? (raw ? f.speed * 3.6 : f.speed)],
     ['档位', f => f.controls?.gear ?? f.gear], ['转速', f => f.currentEngineRpm ?? f.rpm],
     ...['accel','brake','steer'].map((key,i) => [['油门(%)','刹车(%)','转向(%)'][i], f => {
       const v = f.controls?.[key] ?? f[key];
@@ -90,6 +90,7 @@ export function buildEnhancedCsv(session) {
         [label+'悬挂行程比例', f => f.normalizedSuspensionTravel?.[wheel] ?? f['susp'+short]]];
     }),
     ...['x','y','z'].map((k,i) => ['加速度'+k+'(米/秒²)', f => f.acceleration?.[k] ?? f[['gLat','gVert','gLong'][i]]]),
+    ['比赛编号', () => session.id], ['样本总数', () => samples.length],
     ...['isDrifting','isAbsActive','isTcActive'].map((k,i) => [['漂移状态','防抱死状态','牵引控制状态'][i], f => f[k] == null ? null : Number(f[k])])
   ];
   const lines = [columns.map(([name]) => name).join(',')];
@@ -130,7 +131,7 @@ function formatDuration(seconds) {
   return mins > 0 ? `${mins} 分 ${secs} 秒` : `${secs} 秒`;
 }
 
-export function buildSessionReportHtml(session) {
+export function buildSessionReportHtml(session,reportSegments = []) {
   const frames = Array.isArray(session?.data) ? session.data : [];
   const trackName = session?.trackName || '未知赛道';
   const vehicle = session?.vehicle || {};
@@ -153,6 +154,7 @@ export function buildSessionReportHtml(session) {
     ['最快单圈', formatLapTime(laps.best)],
     ['上一圈', formatLapTime(laps.last)],
     ['完成圈数', laps.count ?? 0],
+    ...reportSegments.map(([lap,times])=>['第 '+(lap+1)+' 圈分段',times.map(t=>t == null ? '已标记' : t.toFixed(3)+' 秒').join(' / ')]),
     ['遥测帧数', frames.length],
     ['最高速度', maxSpeed ? `${Math.round(maxSpeed)} 千米/小时` : '--'],
     ['平均速度', avgSpeed ? `${Math.round(avgSpeed)} 千米/小时` : '--'],

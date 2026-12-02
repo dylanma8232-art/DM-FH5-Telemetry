@@ -26,6 +26,7 @@ function attachAbsoluteTargets(recommendations, formData, hasSavedTune) {
 }
 
 export function useTuneDiagnosis({
+  reviewScope,
   formData,
   setFormData,
   editingTune
@@ -82,7 +83,7 @@ export function useTuneDiagnosis({
     const tuneId = typeof editingTune === 'object' ? (editingTune.id || editingTune.tuneId) : editingTune
     try {
       setAiDiagnosing(true); setAiDiagnosis(null)
-      const result = await api.analysis.generateAiDiagnosis(selectedSessionId, { tuneId, formData })
+      const result = await api.analysis.generateAiDiagnosis(selectedSessionId, { tuneId, formData, lapNum: reviewScope?.sessionId === selectedSessionId ? reviewScope.lapNum : null })
       setAiDiagnosis(result.diagnosis || 'AI 遥测分析完成，建议针对跑圈数据一键应用修正方案。')
     } catch (error) {
       setAiDiagnosis(`⚠️ AI 遥测诊断失败：${error.message || '请检查 AI 接口配置与网络连接'}`)
@@ -136,15 +137,16 @@ export function useTuneDiagnosis({
       // 与比赛中心复用同一组遥测规则，防止两个页面给出互相矛盾的建议。
       let result
       try {
-        result = await api.analysis.getTuningRecommendations(sessionId)
+        result = await api.analysis.getTuningRecommendations(sessionId, reviewScope?.sessionId === sessionId ? reviewScope : null)
       } catch (error) {
         // 原实现仅在服务端非成功响应时使用本地诊断；网络错误仍应直接报错。
-        if (error.status === undefined) throw error
+        if (error.status === undefined || reviewScope?.sessionId === sessionId) throw error
       }
       if (result) {
         const hasSavedTune = Boolean(editingTune?.id || editingTune?.tuneId)
         setDiagnosisResult({
           ...result,
+          summary: reviewScope?.sessionId === sessionId ? [result.summary, reviewScope.turn, reviewScope.referenceLap != null && '参考第 '+(reviewScope.referenceLap+1)+' 圈',reviewScope.tuneId && '调校 '+reviewScope.tuneId].filter(Boolean).join(' · ') : result.summary,
           mode: hasSavedTune ? 'absolute' : 'delta',
           recommendations: attachAbsoluteTargets(result.recommendations, formData, hasSavedTune),
           issues: [],

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectLaps, compareSectors, drivingEvents } from '../src/services/race-review.js';
+import { collectLaps, compareSectors, compareLapInputs, timingCenterline, trainingSectorTimes, chooseHistoricalReference, selectReviewFrames, drivingEvents } from '../src/services/race-review.js';
 import { calculateDrivingScore, calculateDrivingLineAnalysis } from '../src/services/physics/scoring.js';
 import { buildEnhancedCsv, buildSessionReportHtml } from '../src/services/export-builder.js';
 
@@ -33,4 +33,45 @@ test('导出保留游戏圈号与未知状态，长赛程时长使用毫秒',()=
   assert.match(buildEnhancedCsv({positions:[{lapNum:2,speed:0}]}),/轨迹点,2,,0/);
   assert.match(buildEnhancedCsv({data:[{lapNumber:0,speedKmh:80}],positions:[]}),/遥测帧,0,,80/);
   assert.match(buildSessionReportHtml({summary:{duration:40000},data:Array(300000).fill({speedKmh:70})}),/40 秒/);
+});
+
+test('固定中心线跨门按位置对齐，镜像走向和不同几何版本不能串段', () => {
+  const track = {referenceGeometry:{revision:2}, centerline:[{x:0,z:0},{x:400,z:0}]};
+  const axis = timingCenterline({geometryRevision:2},track);
+  assert.equal(timingCenterline({geometryRevision:1},track),null);
+  const laps = collectLaps(frames);
+  const compared = compareSectors(laps,4,1,null,axis);
+  assert.deepEqual(compared[1].distances,[0,100,200,300,400]);
+  const reverse = {...laps[0],frames:laps[0].frames.map(f=>({...f,position:{x:400-f.position.x,z:0}}))};
+  assert.deepEqual(compareSectors([reverse],4,null,null,axis),[]);
+  assert.deepEqual(trainingSectorTimes(compared[0],[{start:11,end:12}]),[10,null,10,10]);
+});
+test('仅第二段慢 0.8 秒，后段累计时差保持，工坊只读选中圈和秒数', () => {
+  const [ref]=collectLaps(frames);
+  const lap={...ref,time:40.8,frames:ref.frames.map(f=>({...f,currentLap:f.currentLap+0.8*Math.min(1,Math.max(0,(f.currentLap-10)/10))}))};
+  const rows=compareLapInputs(lap,ref);
+  assert.equal(rows.find(p=>p.distance===100).seconds,0);
+  assert.equal(rows.find(p=>p.distance===200).seconds,0.8);
+  assert.equal(rows.at(-1).seconds,0.8);
+  const selected=selectReviewFrames(frames,{lapNum:1,start:1,end:2});
+  assert.equal(selected.length,11);assert.ok(selected.every(f=>f.lapNumber===1));
+  assert.deepEqual(selectReviewFrames(frames,{lapNum:1,start:2,end:1}),[]);
+});
+
+test('断流区间断线，恢复后的累计时差仍可核对', () => {
+  const [ref]=collectLaps(frames);
+  const partial={...ref, frames:ref.frames.filter(f=>f.currentLap<12 || f.currentLap>16)};
+  const rows=compareLapInputs(partial,ref);
+  assert.ok(rows.some(r=>r.seconds===null && r.distance>=120 && r.distance<=160));
+  assert.equal(rows.at(-1).seconds,0);
+  assert.deepEqual(compareSectors([partial],3,null,ref),[]);
+});
+
+test('同一赛道版本仅比较更早同车记录，历史手选圈固定',()=>{
+  const current={trackId:'track',geometryRevision:1,vehicle:{ordinal:1},savedAt:'2026-12-02'};
+  const other={...current,savedAt:'2026-12-01',data:frames};
+  assert.equal(chooseHistoricalReference(current,other,1,3).lap.time,42);
+  assert.ok(chooseHistoricalReference(current,{...other,geometryRevision:2},0,3).error);
+  assert.ok(chooseHistoricalReference(current,{...other,savedAt:'2026-12-03'},0,3).error);
+  assert.ok(chooseHistoricalReference(current,{...other,vehicle:{ordinal:2}},0,3).error);
 });

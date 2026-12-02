@@ -39,8 +39,8 @@ export function calculateDrivingScore(session) {
   const laps = session.laps || {};
   if (data.length === 0) {
     return {
-      总分: 0,
-      等级: 'N/A',
+      总分: null,
+      等级: '暂无',
       维度: {},
       建议: ['数据不足，无法评分']
     };
@@ -49,13 +49,11 @@ export function calculateDrivingScore(session) {
   // === 维度 1: 圈速（20分）===
   const lapTimes = collectLaps(data).map(lap => lap.time).filter(t => t > 0);
   const bestLap = laps.best || 0;
-  let lapScore = 0;
+  let lapScore = null;
   if (bestLap > 0 && lapTimes.length > 0) {
     const avg = lapTimes.reduce((a, b) => a + b, 0) / lapTimes.length;
     const avgDelta = avg - bestLap;
     lapScore = Math.max(0, Math.min(20, 20 - Math.round(avgDelta * 2))); // 每+0.5s 扣 1 分
-  } else if (bestLap > 0) {
-    lapScore = 15;
   }
 
   // === 维度 2: 刹车（20分）===
@@ -66,7 +64,7 @@ export function calculateDrivingScore(session) {
   data.forEach(d => {
     const brake = d.controls?.brake || d.brake || 0;
     const gLong = Math.abs(d.acceleration?.z ?? d.gLong ?? 0) / 9.80665;
-    if (brake > 100) {
+    if (brake > 100 && Number.isFinite(d.acceleration?.z ?? d.gLong)) {
       totalBrakeCount++;
       if (gLong > 0.7) heavyBrakeCount++;
     }
@@ -91,7 +89,7 @@ export function calculateDrivingScore(session) {
   data.forEach(d => {
     const gLat = Math.abs(d.acceleration?.x ?? d.gLat ?? 0) / 9.80665;
     const accel = d.controls?.accel || d.accel || 0;
-    if (gLat > 0.5) {
+    if (gLat > 0.5 && Number.isFinite(d.controls?.accel ?? d.accel)) {
       corneringCount++;
       if (accel > 150) goodThrottleInCorner++;
     }
@@ -195,14 +193,17 @@ export function getBestLapNum(data) {
   let minBestLap = Infinity;
   let bestLapNum = null;
   const counts = new Map();
+  let previousLap;
   for (const d of data) {
     const bl = d.bestLap || 0;
     const ln = d.lapNumber ?? d.lapNum ?? 0;
     counts.set(ln, (counts.get(ln) ?? 0) + 1);
-    if (bl > 0 && bl < minBestLap) {
+    if (ln === previousLap + 1 && bl > 0 && bl < minBestLap) {
       minBestLap = bl;
       bestLapNum = Math.max(0, ln - 1);
     }
+    previousLap = ln;
+    if (bl > 0) minBestLap = Math.min(minBestLap, bl);
   }
   if (counts.has(bestLapNum)) return bestLapNum;
   let mostFrames = 0;

@@ -1,7 +1,7 @@
-import { collectLaps } from '../services/race-review.js';
+import { collectLaps, compareSectors, timingCenterline, chooseHistoricalReference, trainingSectorTimes } from '../services/race-review.js';
 import express from 'express';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { loadSession } from '../storage/session-db.js';
+import { loadSession, readTrackDetail } from '../storage/session-db.js';
 import {
   EXPORT_FORMATS,
   buildSessionCsv, buildEnhancedCsv,
@@ -34,13 +34,31 @@ router.get('/:format/:sessionId', asyncHandler(async (req, res) => {
     return res.status(404).json({ error: 'Session not found' });
   }
 
+  let reportSegments = [];
+  if (format === 'report') {
+    const laps = collectLaps(session.data || []).filter(l=> !session.trainingLabels?.[l.number]);
+    const axis = timingCenterline(session, session.trackId && readTrackDetail(session.trackId));
+    let reference;
+    if (req.query.referenceId && req.query.referenceId !== session.id) {
+      const id = req.query.referenceId;
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id)) return res.status(400).json({error:'无效参考比赛'});
+      const choice = chooseHistoricalReference(session,loadSession(id),req.query.referenceLap == null ? null : Number(req.query.referenceLap),3,axis);
+      if (choice.error) return res.status(400).json({error:choice.error});
+      reference = choice.lap;
+    }
+    const rows = req.query.referenceId && req.query.referenceId !== session.id && !reference ? [] : compareSectors(laps,3,req.query.referenceLap == null ? null : Number(req.query.referenceLap),reference,axis);
+    reportSegments = rows.filter(r=>req.query.lapNum == null || r.ln === Number(req.query.lapNum)).map(r=>[r.ln,trainingSectorTimes(r,session.trainingRanges?.[r.ln])]);
+  }
   if (req.query.lapNum !== undefined) {
     const number = Number(req.query.lapNum);
     const lap = collectLaps(session.data || []).find(l => l.number === number);
     const positions = (session.positions || []).filter(p => (p.lapNum ?? p.lapNumber) === number);
     if (!lap && !positions.length) return res.status(404).json({error:'找不到所选圈'});
     const frames = lap?.frames || [];
-    const duration = frames.length ? frames.at(-1).timestampMS - frames[0].timestampMS : 0;
+    const clocks = frames.length ? frames : positions;
+    const elapsed = clocks.at(-1)?.timestampMS - clocks[0]?.timestampMS;
+    const lapElapsed = (clocks.at(-1)?.currentLap ?? clocks.at(-1)?.lapTime) - (clocks[0]?.currentLap ?? clocks[0]?.lapTime);
+    const duration = elapsed >= 0 ? elapsed : lapElapsed >= 0 ? lapElapsed*1000 : null;
     session = { ...session, exportLap:number, data:frames, positions, summary:{...session.summary,duration},
       laps:{best:lap?.time, last:lap?.time, count:lap?.completed ? 1 : 0} };
   }
@@ -51,7 +69,7 @@ router.get('/:format/:sessionId', asyncHandler(async (req, res) => {
   if (format === 'enhanced') return res.send(buildEnhancedCsv(session));
   if (format === 'csv') return res.send(buildSessionCsv(session));
   if (format === 'json') return res.send(buildSessionJson(session));
-  return res.send(buildSessionReportHtml(session));
+  return res.send(buildSessionReportHtml(session,reportSegments));
 }));
 
 export default router;

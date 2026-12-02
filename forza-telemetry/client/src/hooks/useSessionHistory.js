@@ -352,7 +352,8 @@ export function useSessionHistory({ onNavigate, navIntent }) {
       }
       if (selectedSession !== sessionId) { setSelectedLap(null); setReferenceLap(null); setReferenceId(''); }
       setSelectedSession(sessionId);
-      if (diagnosisData?.tuneId) {
+      if (analysisData.tuneSnapshot) setSessionTune(analysisData.tuneSnapshot);
+      else if (diagnosisData?.tuneId) {
         const tune = await api.tunes.get(diagnosisData.tuneId).catch(() => null);
         if (current()) setSessionTune(tune);
       }
@@ -381,11 +382,21 @@ export function useSessionHistory({ onNavigate, navIntent }) {
     }
   };
 
-  const labelLap = async (lap, label) => {
+  const saveReviewPlan = async draft => {
+    const id = selectedSession;
+    try {
+      const {plan,tuneId,tuneSnapshot} = await api.sessions.saveReviewPlan(id,draft);
+      setAnalysis(prev => prev?.sessionId === id ? {...prev, reviewPlan:plan,tuneId,tuneSnapshot} : prev);
+      if (requests.current.sessionId === id && tuneSnapshot) { setSessionTune(tuneSnapshot); setLabelRevision(r=>r+1); }
+      await loadSessions();
+      toast('验证记录已保存','success');
+    } catch (e) { toast(e.message || '保存失败','error'); }
+  };
+  const labelLap = async (lap, label, range) => {
     const sessionId = selectedSession;
     try {
-      const { labels } = await api.sessions.labelLap(sessionId, lap, label);
-      setAnalysis(prev => prev?.sessionId === sessionId ? {...prev, trainingLabels:labels} : prev);
+      const { labels, ranges } = await api.sessions.labelLap(sessionId, lap, label, range);
+      setAnalysis(prev => prev?.sessionId === sessionId ? {...prev, trainingLabels:labels, trainingRanges:ranges} : prev);
       if (requests.current.sessionId === sessionId) setLabelRevision(revision => revision + 1);
     } catch (e) { toast(e.message || '保存圈标记失败','error'); }
   };
@@ -565,7 +576,7 @@ export function useSessionHistory({ onNavigate, navIntent }) {
   // Round 5: 导出改为 fetch + blob 下载，失败时 toast 提示
   const downloadBlob = async (format, sessionId, filename, lapNum = null) => {
     try {
-      const res = await api.exports.downloadResponse(format, sessionId, lapNum);
+      const res = await api.exports.downloadResponse(format, sessionId, lapNum, referenceId, referenceLap);
       if (!res.ok) throw new Error('导出失败');
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
@@ -594,7 +605,7 @@ export function useSessionHistory({ onNavigate, navIntent }) {
       const popup = window.open('', '_blank');
       if (!popup) return toast('请允许打开打印窗口', 'error');
       popup.opener = null;
-      api.exports.downloadResponse('report',sessionId,selectedLap).then(async response => {
+      api.exports.downloadResponse('report',sessionId,selectedLap,referenceId,referenceLap).then(async response => {
         if (!response.ok) throw Error();
         const html = await response.text();
         popup.document.open(); popup.document.write(html); popup.document.close(); popup.print();
@@ -724,7 +735,7 @@ ${worstItems.length > 0 ? `<div class="improve-box"><div class="improve-title">�
     setSessions,
     vehiclesList,
     setVehiclesList,
-    selectedSession, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap,
+    selectedSession, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap, saveReviewPlan,
     setSelectedSession,
     analysis,
     setAnalysis,
@@ -736,15 +747,15 @@ ${worstItems.length > 0 ? `<div class="improve-box"><div class="improve-title">�
     setActiveTab,
     diagnosis,
     setDiagnosis,
-    channelsData,
+    channelsData: channelsData?.sessionId === selectedSession && channelsData.selection === selectedLap ? channelsData : null,
     setChannelsData,
     channelsLoading,
     setChannelsLoading,
-    advancedData,
+    advancedData: advancedData?.sessionId === selectedSession && advancedData.selection === selectedLap && advancedData.referenceId === referenceId && advancedData.reference === referenceLap ? advancedData : null,
     setAdvancedData,
     advancedLoading,
     setAdvancedLoading,
-    turnsData,
+    turnsData: turnsData?.sessionId === selectedSession && turnsData.selection === selectedLap ? turnsData : null,
     setTurnsData,
     turnsLoading,
     setTurnsLoading,

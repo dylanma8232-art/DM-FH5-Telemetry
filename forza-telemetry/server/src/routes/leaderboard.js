@@ -1,7 +1,7 @@
 import { asyncHandler } from "../utils/asyncHandler.js";
-import { collectLaps, compareSectors } from '../services/race-review.js';
+import { collectLaps, compareSectors, timingCenterline, trainingSectorTimes } from '../services/race-review.js';
 import { stateManager } from '../services/state-manager.js';
-import { loadSession } from '../storage/session-db.js';
+import { loadSession, readTrackDetail } from '../storage/session-db.js';
 import { listSummaryFileNames, readSummaries } from '../storage/session-store.js';
 import express from 'express';
 
@@ -163,6 +163,7 @@ router.get('/trend', asyncHandler(async (req, res) => {
   const sessions = [];
   const allSectorData = [];
   let referenceLap, referenceRevision;
+  const track = readTrackDetail(trackId);
 
   let files = [];
   try {
@@ -180,7 +181,7 @@ router.get('/trend', asyncHandler(async (req, res) => {
       const s = loadSession(summary.id);
       if (!s) return;
       const eligible = collectLaps(s.data || []).filter(l => l.time > 0 && !s.trainingLabels?.[l.number]);
-      const matched = referenceLap && referenceRevision !== (s.geometryRevision ?? null) ? [] : compareSectors(eligible, 3, null, referenceLap);
+      const matched = referenceLap && referenceRevision !== (s.geometryRevision ?? null) ? [] : compareSectors(eligible, 3, null, referenceLap, timingCenterline(s, track));
       if (!referenceLap && matched.length) {
         referenceLap = eligible.find(l => l.number === matched[0].ln);
         referenceRevision = s.geometryRevision ?? null;
@@ -196,7 +197,7 @@ router.get('/trend', asyncHandler(async (req, res) => {
         tuneName: s.tuneId && stateManager.tunes[s.tuneId] ? stateManager.tunes[s.tuneId].name : null,
         sectors: bestRow?.sectorTimes || []
       });
-      for (const row of matched) allSectorData.push({sessionId:s.id, lap:row.ln, sectors:row.sectorTimes});
+      for (const row of matched) allSectorData.push({sessionId:s.id, lap:row.ln, sectors:trainingSectorTimes(row,s.trainingRanges?.[row.ln])});
     } catch (e) {}
   });
   sessions.sort((a, b) => new Date(a.savedAt) - new Date(b.savedAt));
@@ -239,7 +240,7 @@ router.get('/trend', asyncHandler(async (req, res) => {
     totalLaps: entry.totalLaps,
     sessionCount: entry.sessionCount,
     improvement: entry.improvement,
-    optimalLap: optimalLap > 0 ? optimalLap : 0,
+    optimalLap: optimalSectors.length === 3 ? optimalLap : 0,
     optimalSectors,
     sessions,
     tunesUsed: entry.tunesUsed

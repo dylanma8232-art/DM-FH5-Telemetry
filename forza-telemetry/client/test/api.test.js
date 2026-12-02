@@ -254,3 +254,17 @@ test('圈比较传递场次、参考与区间，标记使用 PUT 并保留失败
   assert.deepEqual(JSON.parse(calls[1].options.body),{label:'事故'});
   await assert.rejects(api.sessions.labelLap('s',0,'bad'),err=>err.status===400);
 });
+
+test('验证记录、训练区间、工坊和报告保留同一选择', async t => {
+  const calls=[];
+  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;});
+  globalThis.fetch=async(url,options)=>{calls.push({url,options});return new Response('{}');};
+  const plan={change:'前防倾杆',expected:'弯心转向',section:'二号弯',referenceId:'old'};
+  await api.sessions.saveReviewPlan('s',plan);
+  assert.equal(calls[0].url,'/api/sessions/s/review-plan');assert.equal(calls[0].options.method,'PUT');assert.deepEqual(JSON.parse(calls[0].options.body),plan);
+  await api.sessions.labelLap('s',0,'事故',[2,4]);assert.deepEqual(JSON.parse(calls[1].options.body),{label:'事故',range:[2,4]});
+  await api.analysis.getTuningRecommendations('s',{lapNum:0,start:1,end:2});assert.equal(calls[2].url,'/api/analysis/s/tuning-recommendations?lapNum=0&start=1&end=2');
+  await api.exports.downloadResponse('report','s',0,'old',1);assert.equal(calls[3].url,'/api/export/report/s?lapNum=0&referenceId=old&referenceLap=1');
+  globalThis.fetch=async()=>new Response('{"error":"字段过长"}',{status:400});
+  await assert.rejects(api.sessions.saveReviewPlan('s',plan),err=>err.status===400);
+});

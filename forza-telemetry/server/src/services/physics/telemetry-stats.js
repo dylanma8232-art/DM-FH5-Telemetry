@@ -91,16 +91,17 @@ export function calculateGearingAnalysis(data) {
   const shifts = [];
   const powerBandMap = new Map();
   let prevGear = 0;
-  let rpmBangingTicks = 0;
+  let limiterSeconds = 0;
+  let previous = null;
   data.forEach(d => {
     const gear = d.controls?.gear ?? d.gear ?? 0;
     const rpm = d.currentEngineRpm || d.rpm || 0;
     const power = d.powerWatts || d.powerHP || 0;
     const torque = d.torque || 0;
     const maxRpm = d.engineMaxRpm || 8000;
-    if (gear >= 4 && rpm > maxRpm * 0.98) {
-      rpmBangingTicks++;
-    }
+    const dt = (d.timestampMS - previous?.timestampMS) / 1000;
+    if (previous?.atLimit && dt > 0 && dt <= 1 && !(d.currentLap < previous.lapTime)) limiterSeconds += dt;
+    previous = {atLimit:gear >= 4 && rpm > maxRpm * 0.98, timestampMS:d.timestampMS, lapTime:d.currentLap};
     if (gear > prevGear && prevGear > 0 && gear <= 10) {
       shifts.push({
         gear: `${prevGear}->${gear}`,
@@ -133,7 +134,7 @@ export function calculateGearingAnalysis(data) {
   return {
     powerBand,
     shifts: shifts.slice(0, 50),
-    maxRpmBangingTimeSec: (rpmBangingTicks / 60).toFixed(2)
+    maxRpmBangingTimeSec: limiterSeconds.toFixed(2)
   };
 }
 

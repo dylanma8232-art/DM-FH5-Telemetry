@@ -69,7 +69,7 @@ const DATA_DIR = stateManager.DATA_DIR;
       speed: telemetry.speedKmh || 0,
       lapTime: telemetry.currentLap || 0,
       racePos: telemetry.racePosition || 0,
-      lapNum: telemetry.lapNumber || 0,
+      lapNum: telemetry.lapNumber ?? null,
       accel: controls.accel || 0,
       brake: controls.brake || 0,
       steer: controls.steer || 0,

@@ -199,6 +199,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
     applyDiagnosisFix,
     aiDiagnosis, aiDiagnosing, runAiProblemDiagnosis, runAiTelemetryDiagnosis
   } = useTuneDiagnosis({
+    reviewScope:navIntent?.reviewScope,
     formData,
     setFormData,
     editingTune

@@ -53,8 +53,8 @@ router.get('/sessions', asyncHandler(async (req, res) => {
       if (ordinalKey && ordinalKey > 0) {
         const vehicleFromState = stateManager.vehicles ? stateManager.vehicles[String(ordinalKey)] : null;
         const carName = vehicle?.name || vehicleFromState?.name || carsDatabase[String(ordinalKey)] || `车辆 #${ordinalKey}`;
-        const carClass = vehicle?.class ?? vehicleFromState?.class ?? 0;
-        const carPI = vehicle?.performanceIndex ?? vehicleFromState?.pi ?? 0;
+        const carClass = vehicle?.class ?? null;
+        const carPI = vehicle?.performanceIndex ?? null;
         const drivetrain = vehicle?.drivetrain || vehicleFromState?.drivetrain || '';
 
         vehicle = {
@@ -79,7 +79,8 @@ router.get('/sessions', asyncHandler(async (req, res) => {
         summary: data.summary || {},
         savedAt: data.savedAt,
         tuneId: data.tuneId || null,
-        tuneName: tune ? tune.name : null,
+        tuneName: data.tuneSnapshot?.name ?? tune?.name ?? null,
+        recordStatus: data.summary?.dataCount > 0 && data.summary?.positionCount > 0 ? '轨迹与遥测' : data.hasDetail || data.summary?.positionCount || data.positions?.length || data.data?.length ? '部分遥测' : '仅摘要',
         hasDetail: data.hasDetail ?? false
       };
     } catch (e) {
@@ -195,7 +196,7 @@ router.delete('/sessions/:id', asyncHandler(async (req, res) => {
   }
 
   stateManager.setLeaderboardCache(null);
-  cachedLeaderboardsList = null;
+  cachedSessionsList = cachedLeaderboardsList = null;
   lastLeaderboardsFetchTime = 0;
   // Q4：同步失效该会话的分析缓存，避免删除后仍能读到旧分析结果
   invalidateAnalysisCache(req.params.id);
@@ -216,11 +217,44 @@ router.put('/sessions/:id/laps/:lap/label', express.json(), asyncHandler(async (
   if (!summaryExists(id)) return res.status(404).json({error:'找不到比赛'});
   const summary = readSummarySync(id);
   const labels = { ...summary.trainingLabels };
-  if (label) labels[lap] = label;
+  const ranges = { ...summary.trainingRanges };
+  const range = req.body.range;
+  if (range !== undefined) {
+    if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isFinite) || range[0] < 0 || range[1] <= range[0]) return res.status(400).json({error:'无效的圈内时间区间'});
+    ranges[lap] = (ranges[lap] || []).filter(r => r.start !== range[0] || r.end !== range[1]);
+    if (label) ranges[lap].push({start:range[0], end:range[1], label});
+    if (!ranges[lap].length) delete ranges[lap];
+  } else if (label) labels[lap] = label;
   else delete labels[lap];
-  writeSummaryByFileNameSync(id + '_summary.json', {...summary, trainingLabels:labels});
+  writeSummaryByFileNameSync(id + '_summary.json', {...summary, trainingLabels:labels, trainingRanges:ranges});
   invalidateAnalysisCache(id);
-  res.json({labels});
+  res.json({labels, ranges});
+}));
+
+router.put('/sessions/:id/review-plan', express.json(), asyncHandler(async (req,res) => {
+  const {id} = req.params;
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) return res.status(400).json({error:'无效比赛编号'});
+  const plan = {};
+  for (const key of ['change','expected','section','referenceId']) {
+    const value = req.body?.[key];
+    if (typeof value !== 'string' || value.length > 500) return res.status(400).json({error:'每项最多 500 字'});
+    plan[key] = value;
+  }
+  if (!summaryExists(id)) return res.status(404).json({error:'找不到比赛'});
+  const summary = readSummarySync(id);
+  const tuneId = req.body.tuneId || summary.tuneId || null;
+  let snapshot = summary.tuneSnapshot || null;
+  if (req.body.tuneId && (!snapshot || tuneId !== summary.tuneId)) {
+    const tune = stateManager.tunes[tuneId];
+    const car = summary.vehicle?.ordinal ?? summary.carOrdinal;
+    if (!tune || car == null || String(tune.vehicleId ?? tune.carOrdinal) !== String(car)) return res.status(400).json({error:'请选择这辆车的调校方案'});
+    snapshot = {...tune,id:tuneId,confirmedAt:new Date().toISOString()};
+  }
+  writeSummaryByFileNameSync(id+'_summary.json', {...summary, reviewPlan:plan, tuneSnapshot:snapshot, tuneId});
+  invalidateAnalysisCache(id);
+  cachedSessionsList = null;
+  stateManager.setLeaderboardCache(null);
+  res.json({plan,tuneId,tuneSnapshot:snapshot});
 }));
 
 function relink(id, trackId, trackName) {

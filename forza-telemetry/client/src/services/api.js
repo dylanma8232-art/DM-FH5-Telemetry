@@ -101,14 +101,22 @@ export const api = {
       return get(`${P.session(id)}/telemetry/compact?${params.toString()}`);
     },
     delete: (id) => del(P.session(id)),
-    labelLap: (id, lap, label) => put(P.session(id) + '/laps/' + lap + '/label', { label }),
+    saveReviewPlan: (id,plan) => put(P.session(id) + '/review-plan', plan),
+    labelLap: (id, lap, label, range) => put(P.session(id) + '/laps/' + lap + '/label', { label, range }),
     linkTrack: (id, body) => put(`${P.session(id)}/track`, body),
     batchLinkTrack: (body) => put('/api/sessions/batch/track', body)
   },
   analysis: {
     getOverview: (sessionId) => get(P.analysis(sessionId)),
     getDiagnosis: (sessionId) => get(`${P.analysis(sessionId)}/diagnosis`),
-    getTuningRecommendations: (sessionId) => get(`${P.analysis(sessionId)}/tuning-recommendations`),
+    getTuningRecommendations: (sessionId, scope) => {
+      const params = new URLSearchParams();
+      if (scope?.lapNum != null) {
+        params.set('lapNum', scope.lapNum);
+        if (scope.start != null && scope.end > scope.start) { params.set('start',scope.start); params.set('end',scope.end); }
+      }
+      return get(`${P.analysis(sessionId)}/tuning-recommendations` + (params.size ? '?' + params : ''));
+    },
     getChannels: (sessionId, step = 4, startDist = null, endDist = null, lapNum = null) => {
       let url = `${P.analysis(sessionId)}/telemetry-channels?downsampleStep=${step}`;
       if (lapNum != null) url += '&lapNum=' + encodeURIComponent(lapNum);
@@ -176,7 +184,13 @@ export const api = {
     restoreResponse: (buffer) => postBinaryResponse('/api/backup/restore', buffer)
   },
   exports: {
-    downloadResponse: (format, sessionId, lapNum = null) => getResponse(`/api/export/${format}/${sessionId}` + (lapNum == null ? '' : '?lapNum=' + encodeURIComponent(lapNum)))
+    downloadResponse: (format,sessionId,lapNum=null,referenceId=null,referenceLap=null) => {
+      const query = new URLSearchParams();
+      if (lapNum != null) query.set('lapNum',lapNum);
+      if (format === 'report' && referenceId) query.set('referenceId',referenceId);
+      if (format === 'report' && referenceLap != null) query.set('referenceLap',referenceLap);
+      return getResponse('/api/export/'+format+'/'+sessionId+(query.size ? '?'+query : ''));
+    }
   },
   system: {
     getStatus: () => get('/api/status'),

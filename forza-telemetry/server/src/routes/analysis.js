@@ -1,4 +1,4 @@
-import { collectLaps, compareSectors, compareLapInputs, drivingEvents } from '../services/race-review.js';
+import { collectLaps, compareSectors, compareLapInputs, timingCenterline, selectReviewFrames, chooseHistoricalReference, trainingSectorTimes, drivingEvents } from '../services/race-review.js';
 import { asyncHandler } from "../utils/asyncHandler.js";import { calculateDrivingLineAnalysis, calculateDrivingStyle, calculateDetailedStats, calculateDrivingScore, calculateGearingAnalysis, calculateSuspensionAnalysis, calculateDifferentialAnalysis, generateTuneDiagnosis, getBestLapNum, findClosestPoint } from '../services/physics-analyzer.js';
 import { stateManager } from '../services/state-manager.js';
 import { loadSession, readTrackDetail } from '../storage/session-db.js';
@@ -52,7 +52,7 @@ export function __readAnalysisCacheForTest(key) {
 }
 
 function setToCache(key, data) {
-  if (analysisCache.size > MAX_CACHE_SIZE) {
+  if (!analysisCache.has(key) && analysisCache.size >= MAX_CACHE_SIZE) {
     const firstKey = analysisCache.keys().next().value;
     analysisCache.delete(firstKey);
   }
@@ -79,8 +79,8 @@ router.get('/:sessionId', asyncHandler(async (req, res) => {
     const carsDatabase = readCarsDatabase();
     const vehicleFromState = stateManager.vehicles ? stateManager.vehicles[String(ordinalKey)] : null;
     const carName = vehicle?.name || vehicleFromState?.name || carsDatabase[String(ordinalKey)] || `车辆 #${ordinalKey}`;
-    const carClass = vehicle?.class ?? vehicleFromState?.class ?? 0;
-    const carPI = vehicle?.performanceIndex ?? vehicleFromState?.pi ?? 0;
+    const carClass = vehicle?.class ?? null;
+    const carPI = vehicle?.performanceIndex ?? null;
     const drivetrain = vehicle?.drivetrain || vehicleFromState?.drivetrain || '';
 
     vehicle = {
@@ -93,6 +93,13 @@ router.get('/:sessionId', asyncHandler(async (req, res) => {
     };
   }
 
+  const captured = session.data?.length ? session.data : session.positions || [];
+  const lapList = collectLaps(captured);
+  const track = session.trackId && readTrackDetail(session.trackId);
+  const format = track?.isLoop === false ? '点到点路线' : track?.isLoop === true ? '环道' : '路线类型未知';
+  const lastFrame = session.data?.at(-1);
+  const reportedBest = session.laps?.best || lastFrame?.bestLap || null;
+  const defaultLap = getBestLapNum(captured);
   const analysis = {
     sessionId: session.id,
     trackName: session.trackName || '未知赛道',
@@ -100,13 +107,17 @@ router.get('/:sessionId', asyncHandler(async (req, res) => {
     vehicle: vehicle,
     date: session.savedAt,
     geometryRevision: session.geometryRevision ?? null,
-    trainingLabels: session.trainingLabels || {},
-    defaultLap: getBestLapNum(session.data),
-    laps: collectLaps(session.data || []).map(({ number, completed, time, frames }) => ({ number, completed, time, samples: frames.length })),
+    trainingLabels: session.trainingLabels || {}, trainingRanges: session.trainingRanges || {},
+    reviewPlan:session.reviewPlan ?? null, tuneId:session.tuneId ?? null, tuneSnapshot:session.tuneSnapshot ?? null,
+    recordedSeconds: session.data?.at(-1)?.currentRaceTime ?? null,
+    routeFormat:format, defaultLap,
+    defaultLapReason:lapList.some(l=>l.number===defaultLap && l.time > 0 && Math.abs(l.time-reportedBest)<0.001) ? '游戏最佳圈' : '默认回放圈',
+    durationUnit:session.durationUnit ?? null,
+    laps: lapList.map(({ number, completed, time, frames }) => ({ number, completed, time, samples: frames.length })),
 
     成绩: {
-      最快圈速: session.laps?.best || 0,
-      上一圈速: session.laps?.last || 0,
+      最快圈速: reportedBest,
+      上一圈速: session.laps?.last || lastFrame?.lastLap || null,
       圈数: session.laps?.count || 0,
       总时长: session.summary?.duration || 0
     },
@@ -292,6 +303,10 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
     return res.status(404).json({ error: 'Session not found' });
   }
 
+  const track = session.trackId && readTrackDetail(session.trackId);
+  const cacheKey = JSON.stringify(['advanced',session.id,track?.referenceGeometry?.revision,track?.updatedAt,req.query]);
+  const cached = getFromCache(cacheKey);
+  if (cached) return res.json(cached);
   const rawData = session.data || [];
   if (rawData.length === 0) {
     return res.json({
@@ -313,6 +328,7 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
   const targetMaxPoints = parseInt(req.query.maxPoints) || 450;
 
   let cumulativeDistance = 0;
+  const scopedFrames = [];
   const allUsOs = [];
   const allDiff = [];
   let trailBrakingCount = 0;
@@ -334,9 +350,11 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
       }
     }
 
+    if ((startDist != null && cumulativeDistance < startDist) || (endDist != null && cumulativeDistance > endDist)) continue;
+    scopedFrames.push(d);
     const speedMs = (d.speedKmh || (d.speed ? d.speed * 3.6 : 0)) / 3.6;
-    const lateralG = (d.acceleration?.x || d.accelerationX || d.gForce?.lat || 0) / 9.80665;
-    const actualYawRate = d.angularVelocity?.y || d.angularVelocityY || 0;
+    const lateralG = (d.acceleration?.x ?? d.accelerationX) / 9.80665;
+    const actualYawRate = d.angularVelocity?.y ?? d.angularVelocityY;
     const expectedYawRate = speedMs > 0.5 ? lateralG * 9.80665 / speedMs : 0;
     const denom = Math.max(Math.abs(expectedYawRate), 0.01);
     const usOsValue = (actualYawRate - expectedYawRate) / denom;
@@ -346,7 +364,7 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
     if (i % baseStep === 0 || i === lapFrames.length - 1) {
       allUsOs.push({
         distance: currentDist,
-        value: speedMs > 2 && Math.abs(expectedYawRate) >= 0.01 ? Math.round(usOsValue * Math.sign(expectedYawRate) * 1000) / 1000 : null
+        value: Number.isFinite(actualYawRate) && speedMs > 2 && Math.abs(expectedYawRate) >= 0.01 ? Math.round(usOsValue * Math.sign(expectedYawRate) * 1000) / 1000 : null
       });
     }
 
@@ -382,31 +400,30 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
   const usOsIndex = lttbDownsample(filteredUsOs, targetMaxPoints, 'distance', 'value');
   const differential = lttbDownsample(filteredDiff, targetMaxPoints, 'distance', ['frontDiff', 'rearDiff']);
 
+  const centerline = timingCenterline(session, track);
   const lapInfos = collectLaps(rawData);
   const refNumber = req.query.referenceLap === undefined ? undefined : Number(req.query.referenceLap);
   const eligible = lapInfos.filter(l => !session.trainingLabels?.[l.number]);
   let reference = null;
+  let referenceOptions = [];
   let referenceSession = session;
   if (req.query.referenceId && req.query.referenceId !== session.id) {
     const id = req.query.referenceId;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id)) return res.status(400).json({error:'无效的参考比赛'});
     referenceSession = loadSession(id);
-    if ((referenceSession?.geometryRevision ?? null) !== (session.geometryRevision ?? null)) return res.status(400).json({error:'赛道几何版本不同'});
-    const car = s => s?.vehicle?.ordinal ?? s?.carOrdinal;
-    if (!referenceSession || !session.trackId || referenceSession.trackId !== session.trackId || car(session) == null || String(car(referenceSession)) !== String(car(session))) {
-      return res.status(400).json({error:'请选择同车同赛道的比赛'});
-    }
-    const valid = collectLaps(referenceSession.data || []).filter(l => l.time > 0 && !referenceSession.trainingLabels?.[l.number]);
-    reference = valid.sort((a,b) => a.time-b.time).find(l => compareSectors([l],numSectors).length);
+    const choice = chooseHistoricalReference(session,referenceSession,refNumber,numSectors,centerline);
+    if (choice.error) return res.status(400).json({error:choice.error});
+    reference = choice.lap;
+    referenceOptions = choice.options;
   }
   const external = referenceSession !== session;
-  const allSectorTimes = external && !reference ? [] : compareSectors(eligible, numSectors, refNumber, reference);
-  const referenceRow = external ? (reference && compareSectors([reference], numSectors)[0]) :
+  const allSectorTimes = external && !reference ? [] : compareSectors(eligible, numSectors, refNumber, reference, centerline);
+  const referenceRow = external ? (reference && compareSectors([reference], numSectors, null, reference, centerline)[0]) :
     (refNumber == null ? allSectorTimes[0] : allSectorTimes.find(l => l.ln === refNumber));
   const selectedRow = allSectorTimes.find(l => l.ln === selectedLap);
-  const selected = selectedRow && eligible.find(l => l.number === selectedRow.ln);
+  const selected = eligible.find(l => l.number === selectedLap && l.time > 0);
   const comparison = reference || (referenceRow && eligible.find(l => l.number === referenceRow.ln));
-  const timeDelta = selected === comparison ? [] : compareLapInputs(selected, comparison);
+  const timeDelta = selected === comparison ? [] : compareLapInputs(selected, comparison, centerline, session.trainingRanges?.[selectedLap], referenceSession.trainingRanges?.[comparison?.number]);
   const trainingStats = laps => {
     const times = laps.map(l => l.time).filter(t => t > 0).sort((a,b) => a-b);
     if (!times.length) return null;
@@ -414,28 +431,30 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
     return { count: times.length, best: times[0], median: (times[mid] + times[Math.floor((times.length-1)/2)]) / 2,
       spread: times.at(-1)-times[0] };
   };
+  const timesWithoutMarkedRanges = allSectorTimes.map(row => ({ ...row,
+    sectorTimes:trainingSectorTimes(row, session.trainingRanges?.[row.ln]) }));
   const bestSectors = [];
   for (let s = 0; s < numSectors; s++) {
     let best = Infinity;
-    for (const lap of allSectorTimes) {
+    for (const lap of timesWithoutMarkedRanges) {
       if (lap.sectorTimes[s] > 0 && lap.sectorTimes[s] < best) {
         best = lap.sectorTimes[s];
       }
     }
     bestSectors.push(best === Infinity ? 0 : best);
   }
-  const theoreticalBestTime = bestSectors.reduce((sum, t) => sum + t, 0);
+  const theoreticalBestTime = bestSectors.every(t => t > 0) ? bestSectors.reduce((sum,t)=>sum+t,0) : 0;
 
   let lapTimeStd = 0;
-  if (allSectorTimes.length >= 2) {
-    const lapTimesArr = allSectorTimes.map((l) => l.totalTime);
+  if (allSectorTimes.filter(l=>!session.trainingRanges?.[l.ln]?.length).length >= 2) {
+    const lapTimesArr = allSectorTimes.filter(l => !session.trainingRanges?.[l.ln]?.length).map(l => l.totalTime);
     const mean = lapTimesArr.reduce((s, t) => s + t, 0) / lapTimesArr.length;
     lapTimeStd = Math.round(Math.sqrt(lapTimesArr.reduce((s, t) => s + (t - mean) ** 2, 0) / lapTimesArr.length) * 1000) / 1000;
   }
 
   const sectorStd = [];
   for (let s = 0; s < numSectors; s++) {
-    const vals = allSectorTimes.map((l) => l.sectorTimes[s]).filter((t) => t > 0);
+    const vals = timesWithoutMarkedRanges.map((l) => l.sectorTimes[s]).filter((t) => t > 0);
     if (vals.length >= 2) {
       const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
       sectorStd.push(Math.round(Math.sqrt(vals.reduce((sum, t) => sum + (t - mean) ** 2, 0) / vals.length) * 1000) / 1000);
@@ -448,31 +467,28 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
   const lapSectorDetails = [];
   if (allSectorTimes.length > 0) {
     lossTime = bestSectors.map((best, s) => {
-      let totalLoss = 0;
-      for (const lap of allSectorTimes) {
-        totalLoss += lap.sectorTimes[s] - best;
-      }
-      const avgLoss = totalLoss / allSectorTimes.length;
+      const times = timesWithoutMarkedRanges.map(row=>row.sectorTimes[s]).filter(t=>t>0);
+      const avgLoss = times.length ? times.reduce((sum,t)=>sum+t-best,0)/times.length : 0;
       return {
         sector: s + 1,
         lossTime: Math.round(avgLoss * 1000) / 1000
       };
     });
-    for (const lap of allSectorTimes) {
+    for (const lap of timesWithoutMarkedRanges) {
       lapSectorDetails.push({
         lap: lap.ln,
         totalTime: lap.totalTime,
         sectors: lap.sectorTimes.map((t, s) => ({
           sector: s + 1,
-          time: Math.round(t * 1000) / 1000,
-          loss: Math.round((t - bestSectors[s]) * 1000) / 1000
+          time: t == null ? null : Math.round(t * 1000) / 1000,
+          loss: bestSectors[s] > 0 && t != null ? Math.round((t - bestSectors[s]) * 1000) / 1000 : null
         }))
       });
     }
   }
 
   const rpmBuckets = new Map();
-  for (const d of rawData) {
+  for (const d of scopedFrames) {
     const rpm = Math.round(d.currentEngineRpm || d.rpm || 0);
     const power = d.powerWatts ?? (d.powerHP != null ? d.powerHP * 745.7 : d.power || 0);
     const torque = d.torque || 0;
@@ -493,11 +509,14 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
     avgTorque: Math.round(data.torqueSum / data.count * 10) / 10
   }));
 
-  const tireStats = calculateTireAnalysisStats(lapFrames);
+  const tireStats = calculateTireAnalysisStats(scopedFrames);
 
-  res.json({
+  const result = {
+    timingSource: centerline ? '赛道中心线' : '参考圈轨迹',
+    referenceOptions,
     timeDelta, hasMatchedLap: !!selectedRow, referenceNumber: referenceRow?.ln ?? null,
-    training: { tune: session.tuneSnapshot?.name || stateManager.tunes[session.tuneId]?.name || null, referenceTune: referenceSession.tuneSnapshot?.name || stateManager.tunes[referenceSession.tuneId]?.name || null, current: trainingStats(eligible), reference: external ? trainingStats(collectLaps(referenceSession.data || []).filter(l => !referenceSession.trainingLabels?.[l.number])) : null },
+    scopedPhysics: { suspension:calculateSuspensionAnalysis(scopedFrames, []), gearing:calculateGearingAnalysis(scopedFrames) },
+    training: { tune: session.tuneSnapshot?.name || stateManager.tunes[session.tuneId]?.name || null, referenceTune: referenceSession.tuneSnapshot?.name || stateManager.tunes[referenceSession.tuneId]?.name || null, current: trainingStats(eligible.filter(l => !session.trainingRanges?.[l.number]?.length)), reference: external ? trainingStats(collectLaps(referenceSession.data || []).filter(l => !referenceSession.trainingLabels?.[l.number] && !referenceSession.trainingRanges?.[l.number]?.length)) : null },
     lapCount: lapInfos.filter(l => l.completed).length,
     numSectors,
     usOsIndex,
@@ -510,23 +529,18 @@ router.get('/:sessionId/advanced', asyncHandler(async (req, res) => {
     theoreticalBest: {
       time: Math.round(theoreticalBestTime * 1000) / 1000,
       sectors: bestSectors.map((t, i) => ({ sector: i + 1, bestTime: Math.round(t * 1000) / 1000,
-        sessionId:session.id, lapNumber:allSectorTimes.find(row=>row.sectorTimes[i]===t)?.ln ?? null }))
+        sessionId:session.id, lapNumber:timesWithoutMarkedRanges.find(row=>row.sectorTimes[i]===t)?.ln ?? null }))
     },
     consistency: { lapTimeStd, sectorStd },
     lossTime,
     lapSectorDetails,
     powerCurve,
-    tempStats: {
-      avgFL: (tireStats.avgTempFL - 32) * 5 / 9,
-      avgFR: (tireStats.avgTempFR - 32) * 5 / 9,
-      avgRL: (tireStats.avgTempRL - 32) * 5 / 9,
-      avgRR: (tireStats.avgTempRR - 32) * 5 / 9,
-      maxFL: (tireStats.maxTempFL - 32) * 5 / 9,
-      maxFR: (tireStats.maxTempFR - 32) * 5 / 9,
-      maxRL: (tireStats.maxTempRL - 32) * 5 / 9,
-      maxRR: (tireStats.maxTempRR - 32) * 5 / 9
-    }
-  });
+    tempStats:Object.fromEntries(['FL','FR','RL','RR'].flatMap(w=>['avg','max'].map(kind=>{
+      const f=tireStats[kind+'Temp'+w];return [kind+w,f==null ? null : (f-32)*5/9];
+    })))
+  };
+  setToCache(cacheKey,result);
+  res.json(result);
 
 
 
@@ -546,6 +560,7 @@ router.get('/:sessionId/turns', asyncHandler(async (req, res) => {
   }
 
   const trackDetail = readTrackDetail(trackId);
+  if (session.geometryRevision != null && session.geometryRevision !== trackDetail?.referenceGeometry?.revision) return res.json({turns:[], reason:'赛道几何版本已更新'});
   const trackTurns = trackDetail && Array.isArray(trackDetail.turns) ? trackDetail.turns : [];
   if (trackTurns.length === 0) {
     return res.json({ turns: [], noTrackCorners: true, sessionId: req.params.sessionId });
@@ -560,7 +575,7 @@ router.get('/:sessionId/turns', asyncHandler(async (req, res) => {
 
   for (const { data } of await readSummaries(await listSummaryFileNames())) {
     if (!data) continue;
-    if (data.id !== session.id && data.savedAt < session.savedAt && session.vehicle?.ordinal != null && data.trackId === trackId && String(data.vehicle?.ordinal) === String(session.vehicle.ordinal)) {
+    if (data.id !== session.id && (data.geometryRevision ?? null) === (session.geometryRevision ?? null) && data.savedAt < session.savedAt && session.vehicle?.ordinal != null && data.trackId === trackId && String(data.vehicle?.ordinal) === String(session.vehicle.ordinal)) {
       historySummaries.push(data);
     }
   }
@@ -587,9 +602,10 @@ router.get('/:sessionId/turns', asyncHandler(async (req, res) => {
     const entryPt = match(turn.startX, turn.startZ, currentLapFrames, turn.startIdx);
     const apexPt = match(turn.x, turn.z, currentLapFrames, turn.apexIdx ?? turn.index);
     const exitPt = match(turn.endX, turn.endZ, currentLapFrames, turn.endIdx);
-    const brakePt = findClosestPoint(turn.brakePointX ?? turn.startX, turn.brakePointZ ?? turn.startZ, currentLapFrames);
+    const brakePt = match(turn.brakePointX ?? turn.startX, turn.brakePointZ ?? turn.startZ, currentLapFrames, turn.startIdx);
 
     const G = 9.81;
+    const ordered = entryPt && apexPt && exitPt && entryPt.currentLap <= apexPt.currentLap && apexPt.currentLap <= exitPt.currentLap;
     const getSpd = (pt) => pt ? Math.round(pt.speedKmh || (pt.speedMs ?? pt.speed ?? 0) * 3.6) : 0;
     const entrySpeed = getSpd(entryPt);
     const apexSpeed = getSpd(apexPt);
@@ -629,6 +645,7 @@ router.get('/:sessionId/turns', asyncHandler(async (req, res) => {
         apexSpeed: rt?.apexSpeed || 0,
         exitSpeed: rt?.exitSpeed || 0
       },
+      entryTime: ordered ? entryPt.currentLap : null, exitTime: ordered ? exitPt.currentLap : null,
       current: {
         entrySpeed,
         apexSpeed,
@@ -673,13 +690,16 @@ router.get('/:sessionId/diagnosis', asyncHandler(async (req, res) => {
 // 无需保存调校方案的遥测调教建议。返回相对当前游戏数值的增减量；
 // 客户端若能找到本地方案，再将其换算为"当前值 → 目标值"。
 router.get('/:sessionId/tuning-recommendations', asyncHandler(async (req, res) => {
-  const cacheKey = `tuning_rec_${req.params.sessionId}`;
+  const cacheKey = `tuning_rec_${req.query.lapNum ?? "all"}_${req.query.start ?? ""}_${req.query.end ?? ""}_${req.params.sessionId}`;
   const cached = getFromCache(cacheKey);
   if (cached) return res.json(cached);
 
   const session = loadSession(req.params.sessionId, stateManager.tracks);
   if (!session) return res.status(404).json({ error: '未找到比赛记录。' });
-  const result = generateTelemetryTuningRecommendations(session.data || []);
+  const frames = selectReviewFrames(session.data || [], req.query);
+  if (req.query.lapNum != null && !frames.length) return res.status(422).json({error:'所选圈或区间没有遥测样本'});
+  const result = generateTelemetryTuningRecommendations(frames);
+  if (req.query.lapNum != null) result.summary = '第 ' + (Number(req.query.lapNum)+1) + ' 圈' + (req.query.start != null ? '，' + req.query.start + ' 至 ' + req.query.end + ' 秒' : '') + ' · ' + result.summary;
   setToCache(cacheKey, result);
   res.json(result);
 }));
@@ -687,52 +707,20 @@ router.get('/:sessionId/tuning-recommendations', asyncHandler(async (req, res) =
 
 // 辅助函数：计算轮胎温度和滑移的物理状态特征
 function calculateTireAnalysisStats(rawData) {
-  let maxTempFL = 0, maxTempFR = 0, maxTempRL = 0, maxTempRR = 0;
-  let sumTempFL = 0, sumTempFR = 0, sumTempRL = 0, sumTempRR = 0;
-  let maxSlipFL = 0, maxSlipFR = 0, maxSlipRL = 0, maxSlipRR = 0;
-  const count = rawData.length;
-
-  rawData.forEach(d => {
-    const tFL = d.tireTemp?.frontLeft || d.tireTempFrontLeft || 0;
-    const tFR = d.tireTemp?.frontRight || d.tireTempFrontRight || 0;
-    const tRL = d.tireTemp?.rearLeft || d.tireTempRearLeft || 0;
-    const tRR = d.tireTemp?.rearRight || d.tireTempRearRight || 0;
-
-    sumTempFL += tFL;
-    sumTempFR += tFR;
-    sumTempRL += tRL;
-    sumTempRR += tRR;
-
-    if (tFL > maxTempFL) maxTempFL = tFL;
-    if (tFR > maxTempFR) maxTempFR = tFR;
-    if (tRL > maxTempRL) maxTempRL = tRL;
-    if (tRR > maxTempRR) maxTempRR = tRR;
-
-    const sFL = Math.abs(d.tireSlipRatio?.frontLeft || d.tireSlipRatioFrontLeft || 0);
-    const sFR = Math.abs(d.tireSlipRatio?.frontRight || d.tireSlipRatioFrontRight || 0);
-    const sRL = Math.abs(d.tireSlipRatio?.rearLeft || d.tireSlipRatioRearLeft || 0);
-    const sRR = Math.abs(d.tireSlipRatio?.rearRight || d.tireSlipRatioRearRight || 0);
-
-    if (sFL > maxSlipFL) maxSlipFL = sFL;
-    if (sFR > maxSlipFR) maxSlipFR = sFR;
-    if (sRL > maxSlipRL) maxSlipRL = sRL;
-    if (sRR > maxSlipRR) maxSlipRR = sRR;
-  });
-
-  return {
-    maxTempFL: Math.round(maxTempFL),
-    maxTempFR: Math.round(maxTempFR),
-    maxTempRL: Math.round(maxTempRL),
-    maxTempRR: Math.round(maxTempRR),
-    avgTempFL: count > 0 ? Math.round(sumTempFL / count) : 0,
-    avgTempFR: count > 0 ? Math.round(sumTempFR / count) : 0,
-    avgTempRL: count > 0 ? Math.round(sumTempRL / count) : 0,
-    avgTempRR: count > 0 ? Math.round(sumTempRR / count) : 0,
-    maxSlipFL: Number(maxSlipFL.toFixed(3)),
-    maxSlipFR: Number(maxSlipFR.toFixed(3)),
-    maxSlipRL: Number(maxSlipRL.toFixed(3)),
-    maxSlipRR: Number(maxSlipRR.toFixed(3))
-  };
+  const result = {};
+  for (const [wheel, suffix] of [['frontLeft','FL'],['frontRight','FR'],['rearLeft','RL'],['rearRight','RR']]) {
+    let count=0, sum=0, highest=null, slip=null;
+    for (const frame of rawData) {
+      const temp=frame.tireTemp?.[wheel] ?? frame['tireTemp'+suffix];
+      const ratio=frame.tireSlipRatio?.[wheel] ?? frame['tireSlipRatio'+suffix];
+      if (Number.isFinite(temp)) { count++; sum+=temp; highest=highest==null ? temp : Math.max(highest,temp); }
+      if (Number.isFinite(ratio)) slip=Math.max(slip ?? 0, Math.abs(ratio));
+    }
+    result['maxTemp'+suffix]=highest;
+    result['avgTemp'+suffix]=count ? Math.round(sum/count) : null;
+    result['maxSlip'+suffix]=slip;
+  }
+  return result;
 }
 
 // AI 赛后智能诊断缓存读取接口
@@ -762,22 +750,24 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
     return res.status(404).json({ error: 'Session not found' });
   }
 
-  const tune = session.tuneId ? stateManager.tunes[session.tuneId] : null;
+  const tune = session.tuneSnapshot ?? (session.tuneId ? stateManager.tunes[session.tuneId] : null);
   const vehicle = session.vehicle || {};
   const vehicleDetail = vehicle.ordinal ? stateManager.vehicles[vehicle.ordinal] : null;
-  const vehicleName = vehicleDetail?.name || vehicle.name || `车辆 #${vehicle.ordinal || '未知'}`;
-  const vehicleClass = vehicleDetail?.class ?? ({ 0: 'D', 1: 'C', 2: 'B', 3: 'A', 4: 'S1', 5: 'S2', 6: 'X' }[vehicle.class] || '未知');
+  const vehicleName = vehicle.name || vehicleDetail?.name || `车辆 #${vehicle.ordinal || '未知'}`;
+  const vehicleClass = ({ 0: 'D', 1: 'C', 2: 'B', 3: 'A', 4: 'S1', 5: 'S2', 6: 'X' }[vehicle.class] || '未知');
   const vehiclePi = vehicle.performanceIndex ?? '未知';
   const vehicleDrivetrain = vehicle.drivetrain || vehicleDetail?.drivetrain || '未知';
 
   // 读取物理遥测统计（内存缓存，同 session 避免重复解压与计算）
-  const rawData = session.data || [];
-  const statsKey = `ai_stats_${sessionId}`;
+  const scope = req.body?.lapNum == null ? '整场' : '第 ' + (Number(req.body.lapNum)+1) + ' 圈';
+  const rawData = selectReviewFrames(session.data || [], req.body);
+  if (!rawData.length) return res.status(422).json({error:'当前范围缺少遥测数据'});
+  const statsKey = `ai_stats_${sessionId}_${scope}_${req.body?.start ?? ""}_${req.body?.end ?? ""}`;
   let cachedStats = getFromCache(statsKey);
   if (!cachedStats) {
     cachedStats = {
-      drivingScore: calculateDrivingScore(session),
-      suspensionAnalysis: calculateSuspensionAnalysis(rawData, session.positions || []),
+      drivingScore: calculateDrivingScore({...session,data:rawData,positions:rawData.map(f=>f.position || {})}),
+      suspensionAnalysis: calculateSuspensionAnalysis(rawData, rawData.map(f=>f.position)),
       tireAnalysis: calculateTireAnalysisStats(rawData)
     };
     setToCache(statsKey, cachedStats);
@@ -803,6 +793,7 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
   }
 
   const promptContent = `
+  采样范围：${scope}，共 ${rawData.length} 帧。
   赛道名称：${session.trackName || '未知赛道'}
   车辆名称：${vehicleName} (级别: ${vehicleClass} ${vehiclePi} PI, 驱动方式: ${vehicleDrivetrain})
 
@@ -813,11 +804,9 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
   ${issueDescription}
 
   物理遥测数据反馈：
-  - 驾驶表现综合评分：${drivingScore.总分 || 0}分 (${drivingScore.等级 || 'N/A'})
+  - 驾驶表现综合评分：${drivingScore.总分 ?? '未采集'}
   - 严重底盘托底帧数：${suspensionAnalysis.totalBottomingTicks || 0}帧 (悬架得分: ${suspensionAnalysis.bottomingScore || 100})
-  - 轮胎最高工作温度：左前 ${tireAnalysis.maxTempFL}°F, 右前 ${tireAnalysis.maxTempFR}°F, 左后 ${tireAnalysis.maxTempRL}°F, 右后 ${tireAnalysis.maxTempRR}°F
-  - 轮胎平均工作温度：左前 ${tireAnalysis.avgTempFL}°F, 右前 ${tireAnalysis.avgTempFR}°F, 左后 ${tireAnalysis.avgTempRL}°F, 右后 ${tireAnalysis.avgTempRR}°F
-  - 轮胎最高滑移率：左前 ${(tireAnalysis.maxSlipFL*100).toFixed(0)}%, 右前 ${(tireAnalysis.maxSlipFR*100).toFixed(0)}%, 左后 ${(tireAnalysis.maxSlipRL*100).toFixed(0)}%, 右后 ${(tireAnalysis.maxSlipRR*100).toFixed(0)}%
+  - 轮胎温度与滑移统计：${JSON.stringify(tireAnalysis)}（温度为华氏度，空值表示未采集）。
 
   请作为顶尖模拟赛车调校大师与教练，不要输出任何泛泛的文字总结，请严格按照以下 3 个核心板块输出：
 
@@ -843,7 +832,7 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
   try {
     completion = await callChatCompletion({
       messages: [
-        { role: 'system', content: '你是一位顶尖的模拟赛车调校大师与教练。你的任务是直奔主题，针对遥测数据中发现的具体操控问题，直接给出极其具体、可操作的定量参数修改对比表（当前值->推荐目标值），拒绝泛泛无用的文字总结。' },
+        { role: 'system', content: '你是一位顶尖的模拟赛车调校大师与教练。说明样本范围与证据，只在已知当前参数且证据充分时量化建议。' },
         { role: 'user', content: promptContent }
       ]
     });
@@ -855,8 +844,7 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
   const diagnosis = stripThinkingTags(completion.content) || '生成报告为空';
 
   const cachedDiagnosis = {
-    tuneId: session.tuneId || null, scope: '整场',
-    tuneId: session.tuneId || null, scope: '整场',
+    tuneId: session.tuneId || null, scope, sampleCount:rawData.length, parameterSource:tunePromptSource.sourceLabel,
     diagnosis,
     problemId: problemId || null,
     customQuestion: customQuestion || '',

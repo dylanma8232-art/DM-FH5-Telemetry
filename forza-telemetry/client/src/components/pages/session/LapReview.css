@@ -1,0 +1,13 @@
+.lap-review { min-width: 0; color: var(--text-primary); font-size: 14px; line-height: 1.5; }
+.lap-review label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.lap-review select, .lap-review input:not([type=range]), .lap-review button { box-sizing: border-box; max-width: 100%; min-height: 34px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-primary); color: var(--text-primary); font: inherit; }
+.lap-review button:disabled { opacity: .55; }
+.lap-review details { margin-block: 8px; }
+.lap-review summary { cursor: pointer; padding-block: 4px; }
+.lap-review form { display: grid; gap: 8px; max-width: 32rem; }
+.lap-review form label, .lap-review details > label { display: grid; grid-template-columns: minmax(6rem, auto) minmax(0, 1fr); }
+.lap-review details > label { margin-block: 6px; }
+.lap-review button { margin: 2px 4px 2px 0; cursor: pointer; }
+.lap-review th, .lap-review td { padding: 3px 8px; text-align: right; }
+.lap-review td:first-child { text-align: left; }
+@media (max-width: 600px) { .lap-review select, .lap-review button, .lap-review input:not([type=range]) { min-height: 40px; } }

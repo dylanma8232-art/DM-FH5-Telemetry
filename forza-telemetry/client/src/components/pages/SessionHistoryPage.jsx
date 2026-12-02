@@ -29,7 +29,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
   const {
     sessions,
     vehiclesList,
-    selectedSession, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap,
+    selectedSession, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap, saveReviewPlan,
     setSelectedSession,
     analysis,
     sessionDetail,
@@ -257,6 +257,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
       const probDetails = DRIVING_PROBLEMS.find(p => p.id === selectedIssueId);
       const data = await api.analysis.generateAiDiagnosis(selectedSession, {
         problemId: selectedIssueId,
+        lapNum:selectedLap,
         customQuestion: customQuestion.trim(),
         problemDetails: probDetails || null
       });
@@ -367,32 +368,19 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
   // 连续遥测信号聚合为事件，避免将采样点数量误认为驾驶失误次数。
   const driverPerformanceStats = channelsData?.events ?? { spinCount: 0, lockCount: 0, spinDurationSec: 0, lockDurationSec: 0, coastingTimeSec: 0, totalFrames: 0 };
 
-  // 优先显示有参考速度的速度赤字；没有参考时仍显示最慢的三个弯心，避免重点弯道区空白。
+  const [inspected,setInspected] = useState(null);
   const worstCorners = useMemo(() => {
-    if (!turnsData?.turns || turnsData.turns.length === 0) return [];
-    return [...turnsData.turns]
-      .filter(t => (t.current?.apexSpeed ?? 0) > 0)
-      .map(t => {
-        const apexSpeedKmh = t.current.apexSpeed;
-        const refApexSpeedKmh = t.recommended?.apexSpeed ?? null;
-        const deficitKmh = refApexSpeedKmh && refApexSpeedKmh > 0
-          ? Math.max(0, refApexSpeedKmh - apexSpeedKmh)
-          : null;
-        return {
-          ...t,
-          apexSpeedKmh,
-          refApexSpeedKmh,
-          deficitKmh,
-          hasReference: deficitKmh !== null
-        };
-      })
-      .sort((a, b) => {
-        if (a.hasReference && b.hasReference) return b.deficitKmh - a.deficitKmh;
-        if (a.hasReference !== b.hasReference) return a.hasReference ? -1 : 1;
-        return a.apexSpeedKmh - b.apexSpeedKmh;
-      })
-      .slice(0, 3);
-  }, [turnsData]);
+    const samples = advancedData?.timeDelta || [];
+    return (turnsData?.turns || []).flatMap(turn => {
+      if (turn.entryTime == null || turn.exitTime <= turn.entryTime) return [];
+      const inside = samples.filter(p => p.current?.time >= turn.entryTime && p.current.time <= turn.exitTime);
+      if (inside.length < 2 || inside.some(r=>r.loss == null || r.seconds == null) || samples.indexOf(inside.at(-1))-samples.indexOf(inside[0])+1 !== inside.length) return [];
+      const loss = inside.at(-1).seconds - inside[0].seconds;
+      if (loss <= 0) return [];
+      return [{ ...turn, loss, apexSpeedKmh:turn.current.apexSpeed, refApexSpeedKmh:turn.recommended?.apexSpeed,
+        hasReference:turn.recommended?.apexSpeed > 0, start:inside[0].distance, end:inside.at(-1).distance }];
+    }).sort((a,b) => b.loss-a.loss).slice(0,3);
+  }, [turnsData, advancedData]);
 
   const raceOverview = useMemo(() => {
     const score = analysis?.驾驶评分;
@@ -403,12 +391,12 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
       if (!Number.isFinite(numericValue) || numericValue <= 0) return 0;
       return numericValue * 1000;
     };
-    const currentLap = normalizeToMs(analysis?.成绩?.最快圈速 || selectedSummary?.laps?.best);
+    const currentLap = normalizeToMs(selectedLap == null ? analysis?.成绩?.最快圈速 || selectedSummary?.laps?.best : analysis?.laps?.find(l => l.number === selectedLap)?.time);
     const theoreticalBest = normalizeToMs(advancedData?.theoreticalBest?.time);
     const recoverableMs = theoreticalBest > 0 && currentLap > theoreticalBest
       ? currentLap - theoreticalBest
       : 0;
-    const bestSectorLoss = sectors.flatMap(lap => lap.sectors || [])
+    const bestSectorLoss = sectors.filter(l => selectedLap == null || l.lap === selectedLap).flatMap(lap => lap.sectors || [])
       .reduce((max, sector) => Math.max(max, sector.loss || 0), 0);
 
     const events = [];
@@ -421,19 +409,22 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
     if (driverPerformanceStats.coastingTimeSec >= 3.5) {
       events.push({ label: '弯中滑行', value: `${driverPerformanceStats.coastingTimeSec} 秒`, tone: 'warning' });
     }
-    if ((analysis?.底盘悬挂?.totalBottomingTicks || 0) > 35) {
+    if ((advancedData?.scopedPhysics?.suspension?.totalBottomingTicks || 0) > 35) {
       events.push({ label: '悬挂行程接近极限', value: '建议在车辆证据中核对发生位置', tone: 'warning' });
     }
 
     return {
       score,
-      currentLap,
+      currentLap, reviewScope:{sessionId:selectedSession,lapNum:selectedLap ?? analysis?.defaultLap,
+        referenceId:referenceId || selectedSession, referenceLap:advancedData?.referenceNumber,
+        turn:turnsData?.turns?.[activeTurnIdx]?.name, start:turnsData?.turns?.[activeTurnIdx]?.entryTime, end:turnsData?.turns?.[activeTurnIdx]?.exitTime,
+        tuneId:sessionTune?.id}, lapLabel:selectedLap == null ? "本场最佳圈" : "所选圈成绩",
       theoreticalBest,
       recoverableMs,
       bestSectorLoss,
       events: events.slice(0, 4)
     };
-  }, [analysis, advancedData, driverPerformanceStats, selectedSession, sessions]);
+  }, [analysis, advancedData, driverPerformanceStats, selectedSession, sessions, selectedLap, referenceId, turnsData, activeTurnIdx, sessionTune]);
 
   const reviewSummary = useMemo(() => {
     const tempStats = advancedData?.tempStats || {};
@@ -441,8 +432,8 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
     const averageTemperature = temperatures.length
       ? temperatures.reduce((sum, value) => sum + value, 0) / temperatures.length
       : null;
-    const bottomingTicks = analysis?.底盘悬挂?.totalBottomingTicks || 0;
-    const highRpmSeconds = Number(analysis?.动力齿比?.maxRpmBangingTimeSec || 0);
+    const bottomingTicks = advancedData?.scopedPhysics?.suspension?.totalBottomingTicks || 0;
+    const highRpmSeconds = Number(advancedData?.scopedPhysics?.gearing?.maxRpmBangingTimeSec || 0);
     const currentTurn = turnsData?.turns?.[activeTurnIdx];
     const currentTurnData = currentTurn?.current || {};
 
@@ -495,8 +486,8 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
       aero: {
         title: '空气动力平衡重点',
         items: [
-          { label: '下压力平衡', value: '前后平衡分配合理' },
-          { label: '车身高度变化', value: '平稳' },
+          { label: '下压力平衡', value: '缺少直接测量' },
+          { label: '车身高度变化', value: '需核对悬挂曲线' },
           { label: '数据状态', value: channelsData?.channels?.length ? '可分析' : '暂无' }
         ],
         note: '高速段重点观察前后下压力与车身高度的变化情况。'
@@ -510,10 +501,11 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
     if (!turn) return null;
     const current = turn.current || {};
     const reference = turn.recommended || {};
-    const delta = (key) => Math.round((current[key] || 0) - (reference[key] || 0));
+    const delta = key => current[key] > 0 && reference[key] > 0 ? Math.round(current[key]-reference[key]) : null;
     const speedText = (key) => {
       if (!reference[key]) return '暂无路书目标速度';
       const value = delta(key);
+      if (value == null) return '无法匹配该位置';
       return value === 0 ? '与参考持平' : value > 0 ? `快 ${value} km/h` : `慢 ${Math.abs(value)} km/h`;
     };
     const entryDelta = delta('entrySpeed');
@@ -526,22 +518,22 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
         {
           id: 'brake', label: '制动区', value: current.brakeSpeed ? `${current.brakeSpeed} km/h` : '--',
           detail: current.longBrakeG ? `最大制动 ${current.longBrakeG.toFixed(2)} G` : '暂无制动强度数据',
-          note: entryDelta < -5 ? '入弯前速度偏低，可在详情曲线中核对制动点与松刹节奏。' : '入弯速度接近参考，重点保持制动释放稳定。'
+          note: entryDelta == null ? '缺少可比速度。' : entryDelta < -5 ? '入弯前速度偏低，可在详情曲线中核对制动点与松刹节奏。' : '入弯速度接近参考，重点保持制动释放稳定。'
         },
         {
           id: 'entry', label: '入弯', value: `${current.entrySpeed || '--'} km/h`,
           detail: speedText('entrySpeed'),
-          note: entryDelta < -5 ? '本弯时间可能在制动末段或转向初段流失。' : '入弯阶段速度表现稳定。'
+          note: entryDelta == null ? '缺少可比速度。' : entryDelta < -5 ? '本弯时间可能在制动末段或转向初段流失。' : '入弯阶段速度表现稳定。'
         },
         {
           id: 'apex', label: '弯心', value: `${current.apexSpeed || '--'} km/h`,
           detail: speedText('apexSpeed'),
-          note: apexDelta < -5 ? '弯心速度是当前最明显的缺口，检查走线与转向修正。' : '弯心速度接近参考，可继续关注出弯。'
+          note: apexDelta == null ? '缺少可比速度。' : apexDelta < -5 ? '弯心速度是当前最明显的缺口，检查走线与转向修正。' : '弯心速度接近参考，可继续关注出弯。'
         },
         {
           id: 'exit', label: '出弯', value: `${current.exitSpeed || '--'} km/h`,
           detail: speedText('exitSpeed'),
-          note: exitDelta < -5 ? '出弯速度偏低，进入驾驶表现页核对开油时机与牵引力。' : '出弯速度接近参考，直线加速基础良好。'
+          note: exitDelta == null ? '缺少可比速度。' : exitDelta < -5 ? '出弯速度偏低，进入驾驶表现页核对开油时机与牵引力。' : '出弯速度接近参考，直线加速基础良好。'
         }
       ],
       focus: exitDelta < Math.min(entryDelta, apexDelta) ? '出弯' : apexDelta < entryDelta ? '弯心' : '入弯'
@@ -549,76 +541,20 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
   }, [turnsData, activeTurnIdx]);
 
 
-  // 以“驾驶技术改进为核心”进行赛后综合会诊
   const sessionConsultation = useMemo(() => {
+    const stats = channelsData?.events;
     const highlights = [];
     const flaws = [];
     const recommendations = [];
-    const optionalTunes = [];
-
-    if (!analysis) return { highlights, flaws, recommendations, optionalTunes };
-
-    const bottomingTicks = analysis.底盘悬挂?.totalBottomingTicks || 0;
-    const bangingTime = parseFloat(analysis.动力齿比?.maxRpmBangingTimeSec || 0);
-
-    // 1. 评估驾驶操作亮点
-    if (driverPerformanceStats.lockCount === 0) {
-      highlights.push('✅ 刹车控制出色：重制动过程中脚法沉稳，未发生轮胎死锁抱死，保持了最优导向力。');
-    }
-    if (driverPerformanceStats.spinCount === 0) {
-      highlights.push('✅ 弯中给油细腻：出弯踩油门动作平缓线性，驱动轮无空转，牵引力高效转化为向前动能。');
-    }
-    if (driverPerformanceStats.coastingTimeSec < 2.5) {
-      highlights.push('✅ 弯道节奏非常紧凑：松刹车到开油门的衔接空档期极短，没有无效的滑行丢速。');
-    }
-    if (bangingTime < 0.6) {
-      highlights.push('✅ 升档档位衔接优秀：升档动作及时，未在红线断油限制区无意义驻留磨损引擎。');
-    }
-    if (highlights.length === 0) {
-      highlights.push('✅ 行驶路线整体保持了赛道的完整性，车辆轨迹运行紧凑。');
-    }
-
-    // 2. 评估核心驾驶失误与秒数损失
-    if (driverPerformanceStats.lockCount > 0) {
-      flaws.push(`❌ 制动滑移事件：重制动时出现 ${driverPerformanceStats.lockCount} 次连续滑移，合计约 ${driverPerformanceStats.lockDurationSec} 秒。请在弯道详情中核对制动释放时机。`);
-      recommendations.push('👣 <strong>刹车轻踩慢放，执行循迹制动</strong>：入弯前瞬间重踩制动减速，但随后打方向进弯时必须平滑地抬起脚踏板（从 80% 逐渐释放到 10% ），以循迹余温切入弯心。');
-      optionalTunes.push('• 刹车锁死 ➡️ 可考虑在改装的“刹车”菜单中将制动压力下调至 92%-95%，或将刹车平衡向锁死较少的轴向微调 1-2%。');
-    }
-    if (driverPerformanceStats.spinCount > 0) {
-      flaws.push(`❌ 出弯牵引力事件：驱动轴出现 ${driverPerformanceStats.spinCount} 次连续滑移，合计约 ${driverPerformanceStats.spinDurationSec} 秒。请先在重点弯道核对方向回正前的开油节奏。`);
-      recommendations.push('👣 <strong>渐进式给油，切忌直接地板油</strong>：出弯车头还未回正时禁止一脚踩死。应随着方向盘逐渐回正，脚下同步线性施加踏板力量（0% ➡️ 30% ➡️ 60% ➡️ 100%）。');
-      optionalTunes.push('• 出弯打滑侧滑 ➡️ 可考虑在调校“差速器”中将后轮加速锁锁止率降低 10% - 15%，或调软后弹簧刚度/后防倾杆。');
-    }
-    if (driverPerformanceStats.coastingTimeSec >= 3.5) {
-      const loss = (driverPerformanceStats.coastingTimeSec * 0.25).toFixed(2);
-      flaws.push(`❌ 弯中无效空挡滑行：在弯道中既没有踩刹车维持抓地转移，也未踩油门加速（无效空踩滑行达 ${driverPerformanceStats.coastingTimeSec} 秒），预估折损圈速约 ${loss} 秒。`);
-      recommendations.push('👣 <strong>缩短刹油切换空档期，带油切弯</strong>：改掉“既不踩刹车也不踩油门”的滑行习惯。入弯刹车放完的瞬间立刻微接 5%-10% 油门维持姿态，过弯心果断踩下。');
-    }
-    if (bangingTime >= 1.5) {
-      const loss = (bangingTime * 0.3).toFixed(2);
-      flaws.push(`❌ 换挡断油超时：引擎在红线限制区滞留了 ${bangingTime} 秒，动力输出直接卡死，预估折损圈速约 ${loss} 秒。`);
-      recommendations.push('👣 <strong>换挡时机提前</strong>：不要等引擎尖叫并断油后才升档。应在引擎转速到达红线区前的 300 - 500 转（排气声最高亢的瞬间）果断升档。');
-      optionalTunes.push('• 直道末端撞断油 ➡️ 可在“齿轮比”菜单中将终传比滑块向左拉（调疏），或加长断油档位齿比。');
-    }
-
-    if (bottomingTicks > 35) {
-      flaws.push(`❌ 底盘刮地托底：在骑压路肩或避震过度压缩时底盘刮地高达 ${bottomingTicks} 帧，这会大幅削弱直道尾速。`);
-      recommendations.push('👣 <strong>减少高路肩碾压</strong>：在高速弯中适当收敛走线，避免过度猛烈骑压高耸的主动马路牙子。');
-      optionalTunes.push('• 底盘频繁摩擦托底 ➡️ 可在“弹簧”菜单中将车身高度提升 1.0 - 2.0 厘米，或适当加硬弹簧刚度。');
-    }
-
-    if (flaws.length === 0) {
-      flaws.push('💡 驾驶操作无任何明显技术失误，脚法极佳！');
-    }
-    if (recommendations.length === 0) {
-      recommendations.push('👣 本圈脚法已至极限。下次可通过推迟 5 米刹车点，多带 3km/h 的弯心速度以压榨车辆极限。');
-    }
-    if (optionalTunes.length === 0) {
-      optionalTunes.push('• 车辆硬件物理极限契合优秀，无需额外改装参数变动。');
-    }
-
-    return { highlights, flaws, recommendations, optionalTunes };
-  }, [analysis, driverPerformanceStats]);
+    if (stats?.lockCount) flaws.push('制动滑移 ' + stats.lockCount + ' 次，共 ' + stats.lockDurationSec + ' 秒。');
+    if (stats?.spinCount) flaws.push('给油滑移 ' + stats.spinCount + ' 次，共 ' + stats.spinDurationSec + ' 秒。');
+    if (stats?.coastingTimeSec) highlights.push('弯中松开刹车和油门共 ' + stats.coastingTimeSec + ' 秒。');
+    const corner = worstCorners[0];
+    if (corner) recommendations.push('先复看 ' + corner.name + ' 的 ' + corner.start + ' 至 ' + corner.end + ' 米，这段比参考圈慢 ' + corner.loss.toFixed(3) + ' 秒。对照两圈的刹车释放和开油位置。');
+    if (!flaws.length) flaws.push(stats?.totalFrames ? '本区间未检测到制动或给油滑移。' : '缺少本区间的遥测样本。');
+    if (!recommendations.length) recommendations.push('选择另一条覆盖完整的参考圈，可按位置核对时间损失。');
+    return {highlights, flaws, recommendations, optionalTunes:['单次事件不足以确定调校目标。']};
+  }, [channelsData, worstCorners]);
 
   // 动态分析本场比赛的最大引擎转速
   const maxSessionRpm = useMemo(() => {
@@ -1009,11 +945,11 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
 
   const sessionChartsProps = useMemo(() => ({
     
-    activeTab, reviewSubTab, session: selectedSession, channelsLoading, channelsData, sectionStyle, DRIVING_PROBLEMS, PROBLEM_CATEGORIES, activeTurnIdx, advancedData, aeroData, analysis, badgeGreenStyle, badgeRedStyle, brakeGScatterData, brakingEvidenceData, btnInactiveStyle, btnSmallStyle, chartGuideStyle, chartSubTab, diffData, drivingSubTab, formatLapTime, formattedChannels, gearingData, getParamValue, ggScatterPoints, handleChartMouseLeave, handleChartMouseMove, lapTrendData, maxSessionRpm, onNavigate, raceOverview, sectionTitleStyle, selectedIssueCategory, selectedIssueId, selectedSession, selectedTurnReview, sessionConsultation, sessionTune, setActiveTab, setActiveTurnIdx, setChartSubTab, setDrivingSubTab, setReviewSubTab, setSelectedIssueCategory, setSelectedIssueId, slipChartDomain, steeringSpeedData, suspensionHistogram, turnsData, visibleWheels, wheelVisibilityControls, worstCorners
+    activeTab, reviewSubTab, session: selectedSession, channelsLoading, channelsData, sectionStyle, DRIVING_PROBLEMS, PROBLEM_CATEGORIES, activeTurnIdx, advancedData, aeroData, analysis, badgeGreenStyle, badgeRedStyle, brakeGScatterData, brakingEvidenceData, btnInactiveStyle, btnSmallStyle, chartGuideStyle, chartSubTab, diffData, drivingSubTab, formatLapTime, formattedChannels, gearingData, getParamValue, ggScatterPoints, handleChartMouseLeave, handleChartMouseMove, lapTrendData, maxSessionRpm, onNavigate, raceOverview, sectionTitleStyle, selectedIssueCategory, selectedIssueId, selectedSession, selectedTurnReview, sessionConsultation, sessionTune, setActiveTab, setActiveTurnIdx, setChartSubTab, setDrivingSubTab, setReviewSubTab, setSelectedIssueCategory, setSelectedIssueId, slipChartDomain, steeringSpeedData, suspensionHistogram, turnsData, visibleWheels, wheelVisibilityControls, worstCorners, setInspected
   
   }), [
     
-    activeTab, reviewSubTab, selectedSession, channelsLoading, channelsData, sectionStyle, DRIVING_PROBLEMS, PROBLEM_CATEGORIES, activeTurnIdx, advancedData, aeroData, analysis, badgeGreenStyle, badgeRedStyle, brakeGScatterData, brakingEvidenceData, btnInactiveStyle, btnSmallStyle, chartGuideStyle, chartSubTab, diffData, drivingSubTab, formatLapTime, formattedChannels, gearingData, getParamValue, ggScatterPoints, handleChartMouseLeave, handleChartMouseMove, lapTrendData, maxSessionRpm, onNavigate, raceOverview, sectionTitleStyle, selectedIssueCategory, selectedIssueId, selectedTurnReview, sessionConsultation, sessionTune, setActiveTab, setActiveTurnIdx, setChartSubTab, setDrivingSubTab, setReviewSubTab, setSelectedIssueCategory, setSelectedIssueId, slipChartDomain, steeringSpeedData, suspensionHistogram, turnsData, visibleWheels, wheelVisibilityControls, worstCorners
+    activeTab, reviewSubTab, selectedSession, channelsLoading, channelsData, sectionStyle, DRIVING_PROBLEMS, PROBLEM_CATEGORIES, activeTurnIdx, advancedData, aeroData, analysis, badgeGreenStyle, badgeRedStyle, brakeGScatterData, brakingEvidenceData, btnInactiveStyle, btnSmallStyle, chartGuideStyle, chartSubTab, diffData, drivingSubTab, formatLapTime, formattedChannels, gearingData, getParamValue, ggScatterPoints, handleChartMouseLeave, handleChartMouseMove, lapTrendData, maxSessionRpm, onNavigate, raceOverview, sectionTitleStyle, selectedIssueCategory, selectedIssueId, selectedTurnReview, sessionConsultation, sessionTune, setActiveTab, setActiveTurnIdx, setChartSubTab, setDrivingSubTab, setReviewSubTab, setSelectedIssueCategory, setSelectedIssueId, slipChartDomain, steeringSpeedData, suspensionHistogram, turnsData, visibleWheels, wheelVisibilityControls, worstCorners, setInspected
   
   ]);
 
@@ -1163,7 +1099,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
                             </button>
                           )}
                           <span style={{ fontSize: 9, color: '#484f58' }}>
-                            {session.hasDetail ? '有遥测' : '摘要'} · {session.autoRecorded == null ? '历史记录' : session.autoRecorded ? '自动' : '手动'}
+                            {session.recordStatus || (session.hasDetail ? '有遥测' : '仅摘要')} · {session.autoRecorded == null ? '历史记录' : session.autoRecorded ? '自动' : '手动'}
                           </span>
                         </span>
                       </div>
@@ -1345,7 +1281,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
               </div>
 
               {analysis.unavailable?.length > 0 && <p>暂时无法计算：{analysis.unavailable.join('、')}</p>}
-              <LapReview {...{analysis, sessions, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap}} advanced={advancedData} />
+              <LapReview {...{analysis, sessions, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap, saveReviewPlan, inspected, setInspected, tunes}} advanced={advancedData} />
               {/* 主标签始终占满详情区宽度，地图和内容都从标签下方开始。 */}
               <div style={{ display: 'flex', gap: 8, marginBottom: 12, borderBottom: '1px solid #30363d', paddingBottom: 12, position: 'sticky', top: 0, background: 'var(--bg-primary)', zIndex: 12 }}>
                 {[
@@ -1543,7 +1479,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
                             onClick={() => {
                               const foundIdx = turnsData?.turns?.findIndex(t => t.name === corner.name);
                               if (foundIdx !== -1 && foundIdx !== undefined) {
-                                setActiveTurnIdx(foundIdx);
+                                setActiveTurnIdx(foundIdx); setInspected(corner.start);
                               }
                             }}
                             style={{
@@ -1560,7 +1496,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
                                 📍 {corner.name}
                               </span>
                               <span style={{ fontSize: 9, color: 'var(--text-secondary)' }}>
-                                {corner.hasReference ? <>赤字: <span style={{ color: 'var(--danger)', fontFamily: 'monospace', fontWeight: 'bold' }}>-{corner.deficitKmh.toFixed(0)} 千米/小时</span></> : '最慢弯心'}
+                                弯内实测慢 {corner.loss.toFixed(3)} 秒
                               </span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, color: '#8b949e' }}>
@@ -1585,7 +1521,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
 
                   {diagnosisHistory.length > 1 && <label>历史问诊 <select value={diagnosisHistory.findIndex(d=>d.diagnosis===aiDiagnosisReport)} onChange={e=>{
                     const report=diagnosisHistory[Number(e.target.value)]; setAiDiagnosisReport(report.diagnosis); setCustomQuestion(report.customQuestion || ''); setSelectedIssueId(report.problemId || null);
-                  }}>{diagnosisHistory.map((d,i)=><option key={i} value={i}>{new Date(d.generatedAt).toLocaleString()} · {d.customQuestion || '驾驶问题诊断'}</option>)}</select></label>}
+                  }}>{diagnosisHistory.map((d,i)=><option key={i} value={i}>{new Date(d.generatedAt).toLocaleString()} · {d.scope || '整场'} · {d.customQuestion || '驾驶问题诊断'}</option>)}</select></label>}
                   {/* 置顶说明 */}
                   <div style={guideCardStyle}>
                     <div style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 11, marginBottom: 8 }}>🤖 AI 赛车教练问诊</div>
@@ -1747,6 +1683,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
                                       action: 'edit',
                                       tuneId: sessionTune?.id,
                                       vehicleId: analysis.vehicle?.ordinal,
+                                      sessionId:selectedSession, openTelemetry:true, reviewScope:raceOverview.reviewScope,
                                       suggestedChanges: prob.fixes,
                                       problemName: prob.name,
                                       trackName: analysis.track?.name || analysis.trackName || '未知赛道'

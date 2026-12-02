@@ -59,7 +59,7 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
     turnsData,
     visibleWheels,
     wheelVisibilityControls,
-    worstCorners
+    worstCorners, setInspected
   } = props;
 
 
@@ -90,7 +90,7 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
                       {[
-                        { label: '本场最佳圈', value: formatLapTime(raceOverview.currentLap), tone: 'var(--text-primary)' },
+                        { label: raceOverview.lapLabel, value: formatLapTime(raceOverview.currentLap), tone: 'var(--text-primary)' },
                         { label: '理论最佳圈', value: formatLapTime(raceOverview.theoreticalBest), tone: 'var(--success)' },
                         { label: '可追回时间', value: raceOverview.recoverableMs ? `+${formatLapTime(raceOverview.recoverableMs)}` : '--', tone: 'var(--warning)' },
                         { label: '最大分段损失', value: raceOverview.bestSectorLoss ? `+${raceOverview.bestSectorLoss.toFixed(3)} 秒` : '--', tone: 'var(--danger)' }
@@ -107,7 +107,7 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                         tuneId: sessionTune?.id,
                         vehicleId: analysis.vehicle?.ordinal || null,
                         sessionId: selectedSession,
-                        openTelemetry: true
+                        reviewScope:raceOverview.reviewScope, openTelemetry: true
                       })}
                       style={{ ...btnSmallStyle, marginTop: 12, background: 'rgba(63,185,80,0.14)', borderColor: 'rgba(63,185,80,0.36)', color: '#3fb950', fontWeight: 700 }}
                     >
@@ -302,13 +302,13 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                         <div>
                           <h3 style={{ ...sectionTitleStyle, margin: 0 }}>📍 本场重点弯道</h3>
                           <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 4 }}>
-                            有参考速度时按弯心速度赤字排序；否则展示弯心速度最低的弯道。
+                            按弯内可匹配区间的实测时间损失排序。
                           </div>
                         </div>
                         <button onClick={() => { setReviewSubTab('corners'); setActiveTab('professional_review'); }} style={{ ...btnInactiveStyle, padding: '4px 8px', fontSize: 10 }}>进入专业复盘</button>
                       </div>
                       {worstCorners.length === 0 ? (
-                        <div style={{ padding: '10px 0', color: 'var(--text-secondary)', fontSize: 11 }}>尚未生成弯道数据；完成一场带赛道记录的比赛后会在这里显示。</div>
+                        <div style={{ padding: '10px 0', color: 'var(--text-secondary)', fontSize: 11 }}>暂无可验证的弯内时间损失。可切换参考圈或查看单弯数据。</div>
                       ) : (
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8 }}>
                           {worstCorners.map((corner, index) => (
@@ -317,6 +317,7 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                               onClick={() => {
                                 const turnIndex = turnsData?.turns?.findIndex((turn) => (turn.index ?? turn.name) === (corner.index ?? corner.name));
                                 if (turnIndex >= 0) setActiveTurnIdx(turnIndex);
+                                setInspected(corner.start);
                                 setReviewSubTab('corners');
                                 setActiveTab('professional_review');
                               }}
@@ -327,7 +328,7 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                                 <span style={{ color: ['#ff7b72', '#f0883e', '#a371f7'][index] }}>{corner.apexSpeedKmh.toFixed(0)} 千米/小时</span>
                               </div>
                               <div style={{ marginTop: 5, fontSize: 10, color: 'var(--text-secondary)' }}>
-                                {corner.hasReference ? `参考 ${corner.refApexSpeedKmh.toFixed(0)} · 速度赤字 ${corner.deficitKmh.toFixed(0)} 千米/小时` : '暂无参考速度 · 这是本场弯心速度较低的弯道'}
+                                {corner.start}–{corner.end} 米 · 实测慢 {corner.loss.toFixed(3)} 秒
                               </div>
                             </button>
                           ))}
@@ -379,7 +380,8 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                           {/* 胎温调校计算助手 */}
                           {(() => {
-                            const stats = advancedData?.tempStats || { avgFL: 80, avgFR: 80, avgRL: 80, avgRR: 80 };
+                            const stats = advancedData?.tempStats;
+                            if (!stats || ![stats.avgFL,stats.avgFR,stats.avgRL,stats.avgRR].every(Number.isFinite)) return <p>当前区间缺少四轮胎温，无法比较前后轴温差。</p>;
                             const diffFront = Math.abs(stats.avgFL - stats.avgFR).toFixed(1);
                             const diffRear = Math.abs(stats.avgRL - stats.avgRR).toFixed(1);
                             const avgFront = ((stats.avgFL + stats.avgFR) / 2).toFixed(1);
@@ -387,15 +389,15 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                             
                             const tiresAdvice = [];
                             if (Math.max(stats.avgFL, stats.avgFR, stats.avgRL, stats.avgRR) > 94) {
-                              tiresAdvice.push('⚠️ 部分轮胎工作温度偏高（过热会急剧损失抓地力）：建议在调校中降低对应轮位胎压 1.0 - 2.0 PSI，或减小负外倾角 0.2 - 0.4° 以均匀胎面接触。');
+                              tiresAdvice.push('⚠️ 部分轮胎工作温度偏高（过热会急剧损失抓地力）：请先对照同弯的滑移和持续圈数。');
                             }
                             if (Math.min(stats.avgFL, stats.avgFR, stats.avgRL, stats.avgRR) < 68) {
-                              tiresAdvice.push('⚠️ 部分轮胎无法达到最佳抓地温度（偏冷）：建议稍微增加对应轮位胎压 1.0 - 1.5 PSI 以增加侧向胎壁阻尼，或者多进行热胎滑行。');
+                              tiresAdvice.push('⚠️ 部分轮胎无法达到最佳抓地温度（偏冷）：请比较热胎前后的同一区间。');
                             }
                             if (Math.abs(avgFront - avgRear) > 8) {
                               tiresAdvice.push(avgFront > avgRear 
-                                ? '⚠️ 前后轴轮胎温差过大（前轴过热）：车辆存在较严重的转向不足（推头）。建议调软前防倾杆或前弹簧刚度，或稍微调硬后悬挂。'
-                                : '⚠️ 前后轴轮胎温差过大（后轴过热）：车辆存在转向过度倾向（甩尾）。建议调软后防倾杆或后弹簧刚度，或增大后外倾角。');
+                                ? '⚠️ 前后轴轮胎温差过大（前轴过热）：可复看前轮滑移和转向输入。'
+                                : '⚠️ 前后轴轮胎温差过大（后轴过热）：可复看驱动轴滑移与开油时机。');
                             }
                             if (tiresAdvice.length === 0) tiresAdvice.push('✅ 四轮工作胎温分配合理，抓地热效应良好。');
 

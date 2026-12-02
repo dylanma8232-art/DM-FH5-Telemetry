@@ -375,6 +375,9 @@ async function main() {
     }
   }
 
+  const capturedCar = hifiData.find(f=>f.car?.ordinal > 0)?.car;
+  if (capturedCar) carOrdinalToSave = capturedCar.ordinal;
+  if (vehicleToSave && Number(vehicleToSave.ordinal) !== Number(carOrdinalToSave)) vehicleToSave = null;
   if (carOrdinalToSave > 0) {
     let carsDatabase = {};
     const carsDbPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../config/cars-database.json');
@@ -389,9 +392,9 @@ async function main() {
 
     const vState = vehiclesData[String(carOrdinalToSave)] || {};
     const carName = vehicleToSave?.name || vState.name || carsDatabase[String(carOrdinalToSave)] || `车辆 #${carOrdinalToSave}`;
-    const carClass = vehicleToSave?.class ?? vState.class ?? 0;
-    const carPI = vehicleToSave?.performanceIndex ?? vState.pi ?? 0;
-    const drivetrain = vehicleToSave?.drivetrain || vState.drivetrain || '';
+    const carClass = capturedCar?.class ?? vehicleToSave?.class ?? null;
+    const carPI = capturedCar?.performanceIndex ?? vehicleToSave?.performanceIndex ?? null;
+    const drivetrain = ['FWD','RWD','AWD'][capturedCar?.drivetrainType] || vehicleToSave?.drivetrain || vState.drivetrain || '';
 
     vehicleToSave = {
       ...(vehicleToSave || {}),

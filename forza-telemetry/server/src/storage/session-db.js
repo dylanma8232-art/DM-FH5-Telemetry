@@ -139,8 +139,8 @@ export function loadSession(sessionId, tracks) {
 
 
 
-export function migrateOldSessions() {
-  const sessionsDir = path.join(DATA_DIR, 'sessions');
+export function migrateOldSessions(baseDir = DATA_DIR) {
+  const sessionsDir = path.join(baseDir, 'sessions');
   if (!fs.existsSync(sessionsDir)) return;
   
   try {
@@ -148,7 +148,7 @@ export function migrateOldSessions() {
     let migratedCount = 0;
     
     for (const file of files) {
-      if (file.startsWith('session_') && file.endsWith('.json') && !file.endsWith('_summary.json')) {
+      if (/^session_[a-zA-Z0-9_-]+\.json$/.test(file) && !/_(summary|detail|detail_hifi|detail_lowfi)\.json$/.test(file)) {
         const filePath = path.join(sessionsDir, file);
         try {
           const stats = fs.statSync(filePath);
@@ -160,6 +160,7 @@ export function migrateOldSessions() {
           const sessionData = JSON.parse(rawContent);
           const id = sessionData.id || file.replace('.json', '');
           
+          if (!/^[a-zA-Z0-9_-]+$/.test(id) || fs.existsSync(path.join(sessionsDir,id+'_summary.json')) || fs.existsSync(filePath+'.original')) continue;
           const summaryData = {
             id: id,
             trackName: sessionData.trackName || '未知赛道',
@@ -175,13 +176,11 @@ export function migrateOldSessions() {
             },
             vehicle: sessionData.vehicle || null,
             laps: sessionData.laps || {},
-            hasDetail: !!(sessionData.data && sessionData.data.length > 0)
+            hasDetail: Boolean(sessionData.data?.length || sessionData.positions?.length)
           };
           
           const summaryPath = path.join(sessionsDir, `${id}_summary.json`);
-          fs.writeFileSync(summaryPath, JSON.stringify(summaryData, null, 2), 'utf8');
-          
-          if (sessionData.data && sessionData.data.length > 0) {
+          if (summaryData.hasDetail) {
             const detailData = {
               id: id,
               data: sessionData.data,
@@ -193,10 +192,13 @@ export function migrateOldSessions() {
                 [zlib.constants.BROTLI_PARAM_QUALITY]: 9
               }
             });
-            fs.writeFileSync(detailPath, compressed);
+            fs.writeFileSync(detailPath+'.tmp', compressed);
+            fs.renameSync(detailPath+'.tmp',detailPath);
           }
           
-          fs.unlinkSync(filePath);
+          fs.writeFileSync(summaryPath+'.tmp', JSON.stringify(summaryData, null, 2), 'utf8');
+          fs.renameSync(summaryPath+'.tmp',summaryPath);
+          fs.renameSync(filePath,filePath+'.original');
           migratedCount++;
         } catch (err) {
           console.error(`[Migration] 转换旧文件失败 ${file}:`, err.message);
