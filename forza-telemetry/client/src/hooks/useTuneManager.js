@@ -9,7 +9,7 @@ import {
 } from '../data/parts.js'
 import { api } from '../services/api.js'
 import { useTuneStore } from '../stores/useTuneStore.js'
-import { getInitialParameterRecommendations, useTuneUpgrade } from './useTuneUpgrade.js'
+import { getInitialParameterRecommendations, mergeTuneRecommendations, useTuneUpgrade } from './useTuneUpgrade.js'
 import { useTuneDiagnosis } from './useTuneDiagnosis.js'
 import {
   FIX_PARAM_MAP,
@@ -23,9 +23,6 @@ export function resolveEffectiveDriveType(parts, aiDrive, shop, vehicle) {
   const swap = parts?.drivetrain_swap?.optionId?.toLowerCase()
   if (swap && ['fwd', 'rwd', 'awd'].includes(swap)) return swap
 
-  const ai = aiDrive?.toLowerCase()
-  if (ai && ['fwd', 'rwd', 'awd'].includes(ai)) return ai
-
   const eff = shop?.effectiveDriveType?.toLowerCase()
   if (eff && ['fwd', 'rwd', 'awd'].includes(eff)) return eff
 
@@ -34,6 +31,9 @@ export function resolveEffectiveDriveType(parts, aiDrive, shop, vehicle) {
 
   const vDt = vehicle?.drivetrain?.toLowerCase()
   if (vDt && ['fwd', 'rwd', 'awd'].includes(vDt)) return vDt
+
+  const ai = aiDrive?.toLowerCase()
+  if (ai && ['fwd', 'rwd', 'awd'].includes(ai)) return ai
 
   return null
 }
@@ -173,8 +173,11 @@ export function useTuneManager({ onNavigate, navIntent }) {
     upgradeShop,
     setUpgradeShop,
     draftVersionRef,
-    unknownPiSelectionCount,
-    createDefaultFormData
+    dirtyParamsRef,
+    onAiApplied: () => {
+      setSolutionPi(null)
+      _setBuildMode('ai')
+    }
   })
 
   // 引用诊断子 Hook
@@ -218,6 +221,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
 
   const refreshUpgradeShop = async (vehicleId, parts = {}, driveType = null, tuningCapabilities = null) => {
     const requestId = ++upgradeRequestRef.current
+    setUpgradeShop(null)
     if (!vehicleId) {
       setUpgradeShop(null)
       return
@@ -259,10 +263,10 @@ export function useTuneManager({ onNavigate, navIntent }) {
   }, [upgradeShop?.baseDriveType, formData.parts?.drivetrain_swap?.optionId])
 
   useEffect(() => {
+    if (!upgradeShop) return
     const officialBasePi = Number(upgradeShop?.basePi) || Number(vehicles[formData.vehicleId]?.basePi) || Number(vehicles[formData.vehicleId]?.pi) || 100
     if (!Number.isFinite(officialBasePi) || officialBasePi <= 0) return
     setBasePi(officialBasePi)
-    if (!editingTune) setTargetPi(nextPiClassCap(officialBasePi))
   }, [upgradeShop?.basePi, formData.vehicleId, vehicles, editingTune])
 
 
@@ -388,84 +392,6 @@ export function useTuneManager({ onNavigate, navIntent }) {
     downforce_rear: ['aero', 'rearDownforce'],
   };
 
-  // 配件变更时自动更新推荐调校默认值（Round 2: 跳过用户手动修改过的参数）
-  // 仅 AI 改装模式下生效；自主改装模式严禁自动填参。
-  useEffect(() => {
-    // 使用 ref 读取最新 buildMode，避免异步 state 闭包竞争导致在手动模式下误触发
-    if (!formData.parts || buildModeRef.current !== 'ai') return
-    try {
-      // 旧的 getTuneDefaults 使用 PSI 作为胎压单位，而调校管理和服务端都
-      // 以 bar 保存。AI 不能再复用它，否则会把 30 之类的 PSI 数值写入 bar
-      // 字段并在保存时被拒绝。
-      const defaults = {}
-      const allowedTuneIds = new Set((upgradeShop?.tuneParameters || []).map(parameter => parameter.id))
-      for (const key of Object.keys(defaults)) {
-        if (!allowedTuneIds.has(key)) delete defaults[key]
-      }
-      // Allow defaults to be populated for vehicle_specific_unknown parameters in AI mode
-      // for (const parameter of upgradeShop?.tuneParameters || []) {
-      //   if (parameter.rangeConfidence === 'vehicle_specific_unknown') delete defaults[parameter.id]
-      // }
-      const recommended = {
-        tire_pressure_front: 1.9, tire_pressure_rear: 1.9,
-        tire_camber_front: aiRaceType === 'drift' ? -4 : -2,
-        tire_camber_rear: aiRaceType === 'drift' ? -1.5 : -1.2,
-        tire_toe_front: 0, tire_toe_rear: 0, caster_front: aiRaceType === 'drift' ? 7 : 5.5,
-        rebound_front: 10, rebound_rear: 10, bump_front: 6, bump_rear: 6,
-        arb_front: aiRaceType === 'drift' ? 35 : 25, arb_rear: aiRaceType === 'drift' ? 45 : 20,
-        diff_front_accel: 30, diff_front_decel: 10,
-        diff_rear_accel: aiRaceType === 'drift' ? 100 : 60, diff_rear_decel: aiRaceType === 'drift' ? 100 : 20,
-        diff_center: aiRaceType === 'drift' ? 80 : 65,
-        final_drive: 3.7,
-        brake_balance: 50, brake_pressure: 100
-      }
-      ;(upgradeShop?.tuneParameters || []).forEach(parameter => {
-        if (defaults[parameter.id] != null) return
-        // Allow fallback midpoint values for unknown ranges in AI mode
-        // if (parameter.rangeConfidence === 'vehicle_specific_unknown') return
-        const range = parameter.range || {}
-        let value = recommended[parameter.id]
-        const gear = parameter.id.match(/^gear_(\d+)$/)?.[1]
-        if (gear) value = Math.max(0.65, Number((4.2 / Math.pow(Number(gear), 0.72)).toFixed(2)))
-        if (parameter.rangeConfidence === 'vehicle_specific_unknown') return
-        if (parameter.id.startsWith('spring_')) value = Number(((range.min + range.max) * 0.4).toFixed(1))
-        if (parameter.id.startsWith('ride_height_')) value = Number((range.min + (range.max - range.min) * (aiRaceType === 'cross_country' ? 0.75 : 0.2)).toFixed(1))
-        if (parameter.id.startsWith('downforce_')) value = Number((range.min + (range.max - range.min) * 0.55).toFixed(0))
-        if (segmentType === 'rough' && (parameter.id.startsWith('rebound_') || parameter.id.startsWith('bump_'))) value = Number((value * 0.85).toFixed(2))
-        if ((segmentType === 'technical' || segmentType === 'tarmac_bias') && parameter.id.startsWith('arb_')) value = Number((value * 1.1).toFixed(2))
-        if (value != null) defaults[parameter.id] = Math.min(range.max, Math.max(range.min, value))
-      })
-      if (Object.keys(defaults).length) {
-        // 将扁平 key 映射为嵌套结构后 merge 到 formData
-        const mapped = { tires: {}, suspension: {}, drivetrain: {}, brakes: {}, aero: {} };
-        for (const [flatKey, value] of Object.entries(defaults)) {
-          if (value == null) continue;
-          const path = TUNE_DEFAULT_KEY_MAP[flatKey];
-          if (path) {
-            const nestedKey = `${path[0]}.${path[1]}`
-            // 跳过用户手动修改过的参数
-            if (dirtyParamsRef.current.has(nestedKey)) continue
-            mapped[path[0]][path[1]] = value;
-          }
-        }
-        setFormData(prev => ({
-          ...prev,
-          tires: { ...prev.tires, ...mapped.tires },
-          suspension: { ...prev.suspension, ...mapped.suspension },
-          drivetrain: { ...prev.drivetrain, ...mapped.drivetrain },
-          brakes: { ...prev.brakes, ...mapped.brakes },
-          aero: { ...prev.aero, ...mapped.aero }
-        }))
-      }
-    } catch (e) {
-      // getTuneDefaults 可能尚未就绪或参数不匹配，静默忽略
-    }
-  }, [formData.parts, currentVehicleStats, buildMode, upgradeShop, aiRaceType, segmentType])
-
-
-
-
-
   const importedDraft = useRef(null)
   const saving = useRef(false)
   const saveTune = async (overrideData = null) => {
@@ -495,10 +421,6 @@ export function useTuneManager({ onNavigate, navIntent }) {
     }
 
     if (!isOverride) {
-      if (buildMode === 'capability' && solutionPi === null) {
-        alert('自动调教需要当前车辆在游戏内显示的实际 PI。')
-        return
-      }
 
       try {
         await api.vehicles.validateUpgrades(formData.vehicleId, { parts: formData.parts });
@@ -543,8 +465,8 @@ export function useTuneManager({ onNavigate, navIntent }) {
         totalPi: confirmedPi,
         piConfirmed: solutionPi !== null,
         generationMode: buildMode === 'capability' ? 'assisted' : (buildMode === 'ai' ? 'ai' : 'manual'),
-        raceType: buildMode === 'ai' ? aiRaceType : null,
-        segmentType: buildMode === 'ai' ? segmentType : null,
+        raceType: aiRaceType,
+        segmentType,
         driveType: resolveEffectiveDriveType(formData.parts, aiDriveType, upgradeShop, vehicles[formData.vehicleId]),
         ...normalizedTune,
         parts: { ...formData.parts },
@@ -646,6 +568,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
 
 
   const startEdit = (tune) => {
+    draftVersionRef.current += 1
     importedDraft.current = null
     // 在 setFormData 之前把 parts 存入 ref，vehicleId effect 会在 formData 更新后读取它
     pendingPartsRef.current = { ...getDefaultParts(), ...(tune.parts || {}) }
@@ -727,8 +650,9 @@ export function useTuneManager({ onNavigate, navIntent }) {
       startEdit({...importedDraft.current,vehicleId,id:null}); return
     }
     draftVersionRef.current += 1
-    setFormData({ ...createDefaultFormData(), vehicleId })
-    _setBuildMode(null)
+    setTargetPi(nextPiClassCap(vehicles[vehicleId]?.basePi || vehicles[vehicleId]?.pi || 700))
+    setFormData({ ...createDefaultFormData(), vehicleId, tuningCapabilities: {} })
+    _setBuildMode('capability')
     setSolutionPi(null)
     setUpgradeShop(null)
     dirtyParamsRef.current.clear()
@@ -762,6 +686,8 @@ export function useTuneManager({ onNavigate, navIntent }) {
   }
 
   const updateTuningCapabilities = async (patch) => {
+    draftVersionRef.current += 1
+    _setBuildMode('capability')
     const capabilities = { ...(formData.tuningCapabilities || {}), ...patch }
     setFormData(prev => ({ ...prev, tuningCapabilities: capabilities }))
     await refreshUpgradeShop(formData.vehicleId, formData.parts, capabilities.driveType, capabilities)
@@ -774,20 +700,13 @@ export function useTuneManager({ onNavigate, navIntent }) {
     }
     const mergedShop = {
       ...upgradeShop,
-      targetPi: targetPi || basePi || upgradeShop.targetPi || upgradeShop.basePi,
+      actualPi: solutionPi,
       parts: formData.parts || upgradeShop.parts,
       capabilities: formData.tuningCapabilities || upgradeShop.capabilities,
-      effectiveDriveType: resolveEffectiveDriveType(formData.parts, aiDriveType, upgradeShop, vehicles[formData.vehicleId]) || formData.tuningCapabilities?.driveType
+      effectiveDriveType: formData.tuningCapabilities?.driveType || resolveEffectiveDriveType(formData.parts, aiDriveType, upgradeShop, vehicles[formData.vehicleId])
     }
     const recommended = getInitialParameterRecommendations(mergedShop, aiRaceType, segmentType)
-    setFormData(prev => ({
-      ...prev,
-      tires: { ...prev.tires, ...recommended.tires },
-      suspension: { ...prev.suspension, ...recommended.suspension },
-      drivetrain: { ...prev.drivetrain, ...recommended.drivetrain },
-      brakes: { ...prev.brakes, ...recommended.brakes },
-      aero: { ...prev.aero, ...recommended.aero }
-    }))
+    setFormData(prev => mergeTuneRecommendations(prev, recommended, dirtyParamsRef.current))
     return true
   }
 
@@ -937,7 +856,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
     try {
       const mergedShop = {
         ...upgradeShop,
-        targetPi: targetPi || basePi || upgradeShop.targetPi || upgradeShop.basePi,
+        actualPi: solutionPi,
         parts: formData.parts || upgradeShop.effectiveSelections,
         capabilities: formData.tuningCapabilities || upgradeShop.capabilities,
         effectiveDriveType: resolveEffectiveDriveType(formData.parts, aiDriveType, upgradeShop, vehicles[formData.vehicleId])
@@ -962,7 +881,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
     } catch (e) {
       return {}
     }
-  }, [upgradeShop, formData.parts, formData.tuningCapabilities, aiRaceType, segmentType, aiDriveType, targetPi, basePi])
+  }, [upgradeShop, formData.parts, formData.tuningCapabilities, aiRaceType, segmentType, aiDriveType, solutionPi, vehicles, formData.vehicleId])
 
   // Round 1: 重置单个参数为推荐值
   const resetParamToDefault = (category, field) => {
@@ -979,7 +898,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
     if (!upgradeShop || Object.keys(tuneDefaults).length === 0) return
     const mergedShop = {
       ...upgradeShop,
-      targetPi: targetPi || basePi || upgradeShop.targetPi || upgradeShop.basePi,
+      actualPi: solutionPi,
       parts: formData.parts || upgradeShop.effectiveSelections,
       capabilities: formData.tuningCapabilities || upgradeShop.capabilities,
       effectiveDriveType: resolveEffectiveDriveType(formData.parts, aiDriveType, upgradeShop, vehicles[formData.vehicleId])
@@ -1036,6 +955,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
   }
 
   const updatePartSelection = (categoryId, tier, optionId, additionalCaps = null) => {
+    draftVersionRef.current += 1
     // Round 9: 对比升级前后解锁的参数
     const oldParts = formData.parts
     const newParts = {
@@ -1146,7 +1066,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
       return updated
     })
     const isCapMode = buildModeRef.current === 'capability'
-    refreshUpgradeShop(formData.vehicleId, newParts, activeDriveType, isCapMode ? formData.tuningCapabilities : null)
+    refreshUpgradeShop(formData.vehicleId, newParts, activeDriveType, (additionalCaps || isCapMode || formData.tuningCapabilities) ? { ...formData.tuningCapabilities, ...additionalCaps } : null)
   }
 
   // 根据当前配件及物理能力配置精准计算调校参数约束

@@ -1,3 +1,4 @@
+import { getAiUpgradeCandidates, checkAiUpgradePlan } from '../services/ai-upgrade-plan.js';
 import { asyncHandler } from "../utils/asyncHandler.js";import { stateManager } from '../services/state-manager.js';
 import { saveJSON, loadJSON } from '../utils/helpers.js';
 import express from 'express';
@@ -149,27 +150,14 @@ router.post('/:id/upgrades/ai-solve', express.json(), asyncHandler(async (req, r
   const raceType = body.raceType || 'road';
   const driveType = ['fwd', 'rwd', 'awd'].includes(body.driveType) ? body.driveType : profile.baseDriveType;
   const resolved = resolveUpgradeProfile(profile, body.parts || {}, { driveType });
-  const trustedPi = new Set(['exact_observed', 'exact_calibrated', 'calibrated_model']);
-  const compactSlots = (resolved.slots || []).map(slot => ({
-    id: slot.id,
-    label: slot.label,
-    options: (slot.options || []).filter(option => option.id === 'stock' || (
-      option.aiEligible === true && trustedPi.has(option.piConfidence)
-    )).map(option => ({
-      id: option.id,
-      label: option.label,
-      performanceScore: option.performanceScore ?? null,
-      piEstimate: option.piEstimate ?? null,
-      piConfidence: option.piConfidence
-    }))
-  })).filter(slot => slot.options.length > 1);
+  const compactSlots = getAiUpgradeCandidates(profile, resolved);
   if (!compactSlots.length) {
     return res.status(422).json({ error: '该车尚无 PI 已实测或已校准的可升级配件，AI 不会用公式猜测方案。请手动改装后填写游戏实测 PI。' });
   }
   const prompt = `你是 Forza Horizon 5 改装规划器。请为以下车辆选择目标 PI 内性价比最高的改装组合。
 只能使用给出的 slot id 和 option id，禁止创造新 ID；未列出的选项不能选择。
 必须输出严格 JSON，不要 Markdown：{"parts":{"slotId":{"optionId":"optionId"}},"reason":"中文简短说明"}
-车辆：${profile.name}，原厂 PI：${profile.basePi}，目标 PI：${targetPi}，赛事：${raceType}，驱动：${driveType}
+车辆：${profile.name}，原厂 PI：${profile.basePi}，目标 PI：${targetPi}，赛事：${raceType}，赛段偏好：${body.segmentType || 'balanced'}，驱动：${driveType}
 可用选项：${JSON.stringify(compactSlots)}`;
   let completion;
   try {
@@ -190,22 +178,8 @@ router.post('/:id/upgrades/ai-solve', express.json(), asyncHandler(async (req, r
   } catch (_) {
     return res.status(502).json({ error: 'AI 返回的改装方案不是有效 JSON，未应用任何配件。' });
   }
-  const requestedParts = aiPlan?.parts && typeof aiPlan.parts === 'object' ? aiPlan.parts : {};
-  const allowed = new Map((resolved.slots || []).map(slot => [slot.id, new Set((slot.options || []).map(option => option.id))]));
-  const normalizedParts = {};
-  for (const [slotId, selection] of Object.entries(requestedParts)) {
-    const optionId = selection?.optionId || selection?.tier;
-    if (!allowed.has(slotId) || !allowed.get(slotId).has(optionId)) {
-      return res.status(422).json({ error: `AI 选择了车辆不可用的配件：${slotId}/${optionId || '空值'}。` });
-    }
-    if (optionId !== 'stock') normalizedParts[slotId] = { optionId };
-  }
-  const finalResolved = resolveUpgradeProfile(profile, normalizedParts, { driveType });
-  const predictedPi = Number(finalResolved.prediction?.totalPi);
-  const upperPi = Number(finalResolved.prediction?.maxPi ?? predictedPi);
-  if (!Number.isFinite(predictedPi) || !Number.isFinite(upperPi) || upperPi > targetPi) {
-    return res.status(422).json({ error: `AI 方案未满足目标 PI：预测 ${predictedPi}，保守上限 ${upperPi}，目标 ${targetPi}。请重新生成或降低目标。` });
-  }
+  const { finalResolved, error } = checkAiUpgradePlan(profile, compactSlots, aiPlan, targetPi, driveType);
+  if (error) return res.status(422).json({ error });
   res.json({
     vehicleId,
     parts: finalResolved.effectiveSelections,

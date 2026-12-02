@@ -5,12 +5,11 @@ export function useTuneUpgrade({
   formData,
   setFormData,
   targetPi,
-  setTargetPi,
   upgradeShop,
   setUpgradeShop,
   draftVersionRef,
-  unknownPiSelectionCount,
-  createDefaultFormData
+  dirtyParamsRef,
+  onAiApplied
 }) {
   const [autoUpgradeLoading, setAutoUpgradeLoading] = useState(false)
   const [aiUpgradeLoading, setAiUpgradeLoading] = useState(false)
@@ -20,20 +19,17 @@ export function useTuneUpgrade({
   const [aiDriveType, setAiDriveType] = useState('awd')
 
   // 把求解器/AI 返回的方案落地为表单状态（一键升级与 AI 改装共用，步骤与顺序保持原样）
-  const applyUpgradePlan = async (solveResult, { driveType, raceType, segmentType: segmentTypeArg }) => {
+  const applyUpgradePlan = async (solveResult, { driveType, raceType, segmentType: segmentTypeArg, draftVersion }) => {
     const resolvedShop = await api.vehicles.getUpgrades(formData.vehicleId, {
       selections: JSON.stringify(solveResult.parts || {}),
       driveType
     })
-    const initRecommendations = getInitialParameterRecommendations(resolvedShop, raceType, segmentTypeArg)
+    if (draftVersion !== draftVersionRef.current) return false
+    const recommended = getInitialParameterRecommendations(resolvedShop, raceType, segmentTypeArg)
     setFormData(prev => ({
-      ...prev,
-      parts: resolvedShop.effectiveSelections || solveResult.parts || {},
-      tires: prev.tires && Object.keys(prev.tires).length > 0 ? prev.tires : initRecommendations.tires,
-      suspension: prev.suspension && Object.keys(prev.suspension).length > 0 ? prev.suspension : initRecommendations.suspension,
-      drivetrain: prev.drivetrain && Object.keys(prev.drivetrain).length > 0 ? prev.drivetrain : initRecommendations.drivetrain,
-      brakes: prev.brakes && Object.keys(prev.brakes).length > 0 ? prev.brakes : initRecommendations.brakes,
-      aero: prev.aero && Object.keys(prev.aero).length > 0 ? prev.aero : initRecommendations.aero
+      ...mergeTuneRecommendations(prev, recommended, dirtyParamsRef.current),
+      tuningCapabilities: null,
+      parts: resolvedShop.effectiveSelections || solveResult.parts || {}
     }))
     setUpgradeShop(resolvedShop)
     return true
@@ -50,13 +46,17 @@ export function useTuneUpgrade({
         parts: formData.parts || {},
         targetPi,
         raceType: aiRaceType,
+        segmentType,
         driveType: aiDriveType
       })
       if (draftVersion !== draftVersionRef.current) return { ok: false, error: '' }
-      await applyUpgradePlan(aiResult, { driveType: aiDriveType, raceType: aiRaceType, segmentType })
+      if (aiResult.withinTarget !== true) throw new Error('方案超出目标 PI。')
+      if (!await applyUpgradePlan(aiResult, { driveType: aiDriveType, raceType: aiRaceType, segmentType, draftVersion })) return { ok: false, error: '' }
+      onAiApplied()
       setAiUpgradeReason(aiResult.aiReason || '')
       return { ok: true, reason: aiResult.aiReason || '', prediction: aiResult.prediction }
     } catch (e) {
+      if (draftVersion !== draftVersionRef.current) return { ok: false, error: '' }
       return { ok: false, error: e.message || 'AI 改装失败' }
     } finally {
       setAiUpgradeLoading(false)
@@ -86,12 +86,13 @@ export function useTuneUpgrade({
         throw new Error(`当前车辆在目标 ${targetPi} PI 内没有可行方案，求解器返回 ${autoResult.prediction?.totalPi ?? '未知'} PI，未应用该方案。`)
       }
       return await applyUpgradePlan(autoResult, {
+        draftVersion,
         driveType: preferredDriveType || aiDriveType,
         raceType: raceType || aiRaceType,
         segmentType: selectedSegmentType || segmentType
       })
     } catch (e) { /* 一键升级失败 */
-      if (draftVersionRef.current !== draftVersionRef.current) return false
+      if (draftVersion !== draftVersionRef.current) return false
       alert('一键升级失败: ' + e.message)
       return false
     } finally {
@@ -114,15 +115,27 @@ export function useTuneUpgrade({
   }
 }
 
+export function mergeTuneRecommendations(form, recommended, dirty) {
+  const result = { ...form }
+  for (const [group, fields] of Object.entries(recommended)) {
+    result[group] = { ...form[group] }
+    for (const [key, value] of Object.entries(fields)) {
+      if (!dirty.has(group + '.' + key)) result[group][key] = value
+    }
+  }
+  return result
+}
+
 export function getInitialParameterRecommendations(resolvedShop = {}, raceType = 'road', segmentType = 'balanced') {
   const driveType = (resolvedShop.effectiveDriveType || resolvedShop.baseDriveType || 'awd').toLowerCase();
   const specs = resolvedShop.stockSpecs || {};
   const massKg = Number(specs.massKg) || 1350;
   const weightRatio = Number(specs.frontWeightRatio) || 0.52;
-  const pi = Number(resolvedShop.targetPi || resolvedShop.basePi || 700);
+  const pi = Number(resolvedShop.actualPi || resolvedShop.prediction?.totalPi || resolvedShop.basePi || 700);
 
   // 获取用户在 Step 1 指定的档位数 (默认为 6 档)
-  const gearCount = Number(resolvedShop.capabilities?.gearCount || resolvedShop.drivetrain?.gearCount || 6);
+  const gears = (resolvedShop.tuneParameters || []).map(p => Number(/^gear_(\d+)$/.exec(p.id)?.[1]) || 0);
+  const gearCount = Math.max(0, ...gears) || 6;
 
   // 检查是否为中置 MR 或后置 RR 引擎 / 后配重车型 (前轴配重 < 48%)
   const isRearOrMidEngine = weightRatio < 0.48 || (specs.enginePos && (specs.enginePos === 'MR' || specs.enginePos === 'RR'));
@@ -130,9 +143,10 @@ export function getInitialParameterRecommendations(resolvedShop = {}, raceType =
   const hasWidebody = (resolvedShop.effectiveSelections?.widebody?.optionId === 'listed_widebody') ||
                       (resolvedShop.parts?.widebody?.optionId === 'listed_widebody');
 
-  const hasTurboOrSupercharger = resolvedShop.parts?.aspiration_swap?.optionId &&
-                                resolvedShop.parts.aspiration_swap.optionId !== 'stock' &&
-                                resolvedShop.parts.aspiration_swap.optionId !== 'none';
+  const aspiration = (resolvedShop.effectiveSelections || resolvedShop.parts)?.aspiration_swap?.optionId || 'stock';
+  const hasTurboOrSupercharger = aspiration === 'stock'
+    ? ['t', 'tt', 'pds', 'cs'].includes(resolvedShop.stockAspiration)
+    : ['aspiration_t', 'aspiration_tt', 'aspiration_pds', 'aspiration_cs'].includes(aspiration);
 
   // 1. 轮胎冷气压推导（FH5 游戏内精度为 0.1 bar，全部保留小数点后1位）
   let basePressureFront = 2.0;
@@ -174,18 +188,9 @@ export function getInitialParameterRecommendations(resolvedShop = {}, raceType =
   const gCount = Math.max(4, Math.min(10, gearCount));
   const startRatio = 3.50;
   const endRatio = gCount >= 8 ? 0.65 : (gCount >= 6 ? 0.78 : 0.88);
-  for (let g = 1; g <= 10; g++) {
-    if (g <= gCount) {
-      const progress = (g - 1) / Math.max(1, gCount - 1);
-      // 几何等比平滑曲线插值
-      const ratio = startRatio * Math.pow(endRatio / startRatio, progress);
-      const val = Number(ratio.toFixed(2));
-      dynamicGears[`gear${g}`] = val;
-      dynamicGears[`gear_${g}`] = val;
-    } else {
-      dynamicGears[`gear${g}`] = 0.55;
-      dynamicGears[`gear_${g}`] = 0.55;
-    }
+  for (let g = 1; g <= gCount; g++) {
+    const progress = (g - 1) / (gCount - 1);
+    dynamicGears['gear_' + g] = Number((startRatio * Math.pow(endRatio / startRatio, progress)).toFixed(2));
   }
 
   // 7. 差速器保护与中置/后置引擎布局解耦
@@ -267,7 +272,7 @@ export function getInitialParameterRecommendations(resolvedShop = {}, raceType =
 
     let val = rawVal;
     const param = paramMap[id];
-    if (param?.range) {
+    if (param?.range && param.rangeConfidence !== 'vehicle_specific_unknown') {
       const min = Number(param.range.min);
       const max = Number(param.range.max);
       if (!isNaN(min) && !isNaN(max) && max > min) {
@@ -306,6 +311,12 @@ export function getInitialParameterRecommendations(resolvedShop = {}, raceType =
       }
     }
 
+    if (param.rangeConfidence === 'vehicle_specific_unknown' && param.range) {
+      // 通用滑块仅约束可输入值，不能用区间中点代替车型的起步估算。
+      const { min, max, step } = param.range;
+      if (step > 0) val = min + Math.round((val - min) / step) * step;
+      val = Number(Math.min(max, Math.max(min, val)).toFixed(6));
+    }
     if (id.startsWith('tire_') || id === 'caster_front') {
       const field = id.replace('tire_', '');
       tires[field === 'pressure_front' ? 'frontPressure' : field === 'pressure_rear' ? 'rearPressure' : field === 'camber_front' ? 'frontCamber' : field === 'camber_rear' ? 'rearCamber' : field === 'toe_front' ? 'frontToe' : field === 'toe_rear' ? 'rearToe' : 'frontCaster'] = val;

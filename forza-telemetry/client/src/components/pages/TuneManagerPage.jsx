@@ -47,12 +47,15 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     solutionPi,
     setSolutionPi,
     basePi,
+    targetPi,
+    setTargetPi,
     wizardStep,
     setWizardStep,
     updateTuningCapabilities,
     generateAssistedTune,
     aiUpgradeLoading,
     aiUpgradeReason,
+    buildMode,
     handleAiUpgrade,
     selectVehicleForDraft,
     aiRaceType,
@@ -173,6 +176,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     }
     return optId.toLowerCase();
   })();
+  const caps = formData.tuningCapabilities || {};
+  const allCapabilitiesSelected = caps.alignment && caps.springs === 'race' && caps.antiRollBars === 'both' && caps.transmission === 'race' && caps.differential && caps.brakes && caps.frontAero && caps.rearAero;
 
   useEffect(() => {
     if (navIntent?.openTelemetry) setAdviceSubTab('telemetry');
@@ -1039,9 +1044,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                             }}
                             style={{ ...inputStyle, width: 'auto', padding: '3px 8px', fontSize: 11 }}
                           >
-                            <option value="fwd">前驱 FWD{baseDriveType === 'fwd' ? '（原厂）' : ''}</option>
-                            <option value="rwd">后驱 RWD{baseDriveType === 'rwd' ? '（原厂）' : ''}</option>
-                            <option value="awd">四驱 AWD{baseDriveType === 'awd' ? '（原厂）' : ''}</option>
+                            <option value={baseDriveType}>原厂{({ fwd: '前驱', rwd: '后驱', awd: '四驱' })[baseDriveType]}</option>
+                            {upgradeShop?.slots?.find(slot => slot.id === 'drivetrain_swap')?.options.filter(opt => opt.id !== 'stock' && opt.driveType && opt.driveType !== baseDriveType).map(opt => <option key={opt.id} value={opt.driveType}>{opt.label}</option>)}
                           </select>
                         </div>
 
@@ -1055,7 +1059,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                             if (options.length <= 1) {
                               return (
                                 <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                                  🔒 仅原厂发动机
+                                  已收录原厂发动机
                                 </span>
                               );
                             }
@@ -1083,7 +1087,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                             if (!aspSlot || options.length <= 1) {
                               return (
                                 <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                                  🔒 增压已固定
+                                  暂无可选增压记录
                                 </span>
                               );
                             }
@@ -1106,8 +1110,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                           <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>宽体套件</span>
                           {(() => {
                             const widebodySlot = upgradeShop?.slots?.find(s => s.id === 'widebody');
-                            if (!widebodySlot) {
-                              return <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>🔒 无宽体套件</span>;
+                            if (!widebodySlot?.options.some(opt => opt.id === 'listed_widebody')) {
+                              return <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>暂无可选宽体记录</span>;
                             }
                             const isWidebody = (formData.parts?.widebody?.optionId === 'listed_widebody');
                             return (
@@ -1139,7 +1143,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                       <span style={{ color: '#3fb950' }}>⚡</span> 设定赛事用途与调教偏好
                     </div>
                     <div style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 16 }}>
-                      选择本次调校的比赛场景，系统将基于 FH5 确定性车辆动力学物理公式精准推导标杆参数。
+                      按赛事和可调项目生成试车起步参数。车型专属范围和最终 PI 请以游戏内显示为准。
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 16 }}>
@@ -1193,6 +1197,12 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                         </select>
                       </div>
                       <div>
+                        <label style={labelStyle}>智能改装目标 PI</label>
+                        <select aria-label="智能改装目标 PI" value={targetPi} onChange={e => setTargetPi(Number(e.target.value))} style={inputStyle} disabled={aiUpgradeLoading}>
+                          {[500, 600, 700, 800, 900, 998, 999].map(pi => <option key={pi} value={pi}>{pi}</option>)}
+                        </select>
+                      </div>
+                      <div>
                         <label style={labelStyle}>游戏内实际 PI</label>
                         <input type="number" min="100" max="999" value={solutionPi ?? ''} placeholder={`原厂参考 ${basePi}`} onChange={e => setSolutionPi(e.target.value === '' ? null : Number(e.target.value))} style={inputStyle} />
                       </div>
@@ -1207,27 +1217,26 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                       <span style={{ color: 'var(--accent)' }}>🔧</span> 哪些部件支持调校？（可调硬件清单）
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 400 }}>未勾选即默认为原厂不可调；已勾选则解锁大表滑块</span>
+                      <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 400 }}>勾选你在游戏中确认可以调节的项目</span>
                       <button
                         type="button"
                         onClick={() => {
-                          const currentCaps = formData.tuningCapabilities || {};
-                          const isAll = currentCaps.springs === 'race' && currentCaps.antiRollBars === 'both' && currentCaps.transmission === 'race' && currentCaps.differential && currentCaps.brakes;
-                          updateTuningCapabilities(isAll ? {
-                            springs: 'none', antiRollBars: 'none', transmission: 'none', differential: false, brakes: false, frontAero: false, rearAero: false
+                          updateTuningCapabilities(allCapabilitiesSelected ? {
+                            alignment: false, springs: 'none', antiRollBars: 'none', transmission: 'none', differential: false, brakes: false, frontAero: false, rearAero: false
                           } : {
-                            springs: 'race', antiRollBars: 'both', transmission: 'race', differential: true, brakes: true, frontAero: true, rearAero: true
+                            alignment: true, springs: 'race', antiRollBars: 'both', transmission: 'race', differential: true, brakes: true, frontAero: true, rearAero: true
                           });
                         }}
                         style={{ ...btnSmallStyle, padding: '2px 8px', fontSize: 9 }}
                       >
-                        {((formData.tuningCapabilities?.springs === 'race') && (formData.tuningCapabilities?.antiRollBars === 'both')) ? '取消全选' : '快捷全选解锁'}
+                        {allCapabilitiesSelected ? '取消全选' : '快捷全选解锁'}
                       </button>
                     </div>
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginTop: 12 }}>
                     {[
+                      { key: 'alignment', label: '轮胎定位', icon: '📐', onVal: true, offVal: false },
                       { key: 'springs', label: '弹簧与避震', icon: '🔩', onVal: 'race', offVal: 'none' },
                       { key: 'antiRollBars', label: '防倾杆', icon: '↔️', onVal: 'both', offVal: 'none' },
                       { key: 'transmission', label: '传动比 / 齿轮比', icon: '⚙️', onVal: 'race', offVal: 'none', hasGearSelect: true },
@@ -1283,7 +1292,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                                 <span style={{ marginRight: 4 }}>{item.icon}</span>{item.label}
                               </div>
                               <div style={{ fontSize: 9, color: isChecked ? '#3fb950' : 'var(--text-muted)', marginTop: 2 }}>
-                                {isChecked ? (item.hasGearSelect ? `${currentGearCount} 档可调` : '可调') : '不可调 (原厂)'}
+                                {isChecked ? (item.hasGearSelect ? `${currentGearCount} 档可调` : '可调') : '未确认'}
                               </div>
                             </div>
                           </div>
@@ -1341,27 +1350,13 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                         ];
 
                         const isCategoryUnlocked = (catId) => {
-                          const caps = formData.tuningCapabilities || {};
-                          switch (catId) {
-                            case 'tire-pressure':
-                              return true;
-                            case 'gearing':
-                              return caps.transmission === 'race' || (caps.gearCount && Number(caps.gearCount) > 1);
-                            case 'alignment':
-                            case 'springs':
-                            case 'damping':
-                              return ['race', 'drift', 'rally', 'offroad'].includes(caps.springs);
-                            case 'anti-roll-bars':
-                              return ['both', 'front', 'rear'].includes(caps.antiRollBars);
-                            case 'aero':
-                              return !!caps.frontAero || !!caps.rearAero;
-                            case 'brakes':
-                              return caps.brakes === true || caps.brakes === 'race';
-                            case 'differential':
-                              return caps.differential === true || ['race', 'drift', 'rally', 'offroad'].includes(caps.differential);
-                            default:
-                              return true;
-                          }
+                          const patterns = {
+                            'tire-pressure': /^tire_pressure_/, gearing: /^(gear_|final_drive$)/,
+                            alignment: /^(tire_camber_|tire_toe_|caster_)/, springs: /^(spring_|ride_height_)/,
+                            damping: /^(rebound_|bump_)/, 'anti-roll-bars': /^arb_/,
+                            aero: /^downforce_/, brakes: /^brake_/, differential: /^diff_/
+                          };
+                          return upgradeShop?.tuneParameters?.some(p => patterns[catId]?.test(p.id));
                         };
 
                         const unlockedTabs = ALL_PARAM_TABS.filter(tab => isCategoryUnlocked(tab.id));
@@ -1628,14 +1623,19 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
             </div> {/* 闭合滚动 Body 内容区 */}
 
             {/* B03：AI 改装理由（仅在本次 AI 求解成功后展示，不占用常驻空间） */}
-            {aiUpgradeReason && wizardStep === 1 && (
+            {buildMode === 'ai' && wizardStep === 2 && (
               <div style={{
                 margin: '0 20px 8px', padding: '8px 12px', borderRadius: 6,
                 background: 'rgba(88,166,255,0.08)', border: '1px solid rgba(88,166,255,0.3)',
                 fontSize: 10, color: '#c9d1d9', lineHeight: 1.6
               }}>
-                <span style={{ color: '#58a6ff', fontWeight: 700, marginRight: 6 }}>AI 改装理由</span>
-                {aiUpgradeReason}
+                <span style={{ color: '#58a6ff', fontWeight: 700, marginRight: 6 }}>建议配件</span>
+                {upgradeShop?.slots?.flatMap(slot => {
+                  const selected = formData.parts?.[slot.id]?.optionId;
+                  const option = slot.options.find(item => item.id === selected);
+                  return option && selected !== 'stock' ? [slot.label + ' · ' + option.label] : [];
+                }).join('、') || '原厂构型'}
+                {aiUpgradeReason && <div>{aiUpgradeReason}</div>}
               </div>
             )}
 
@@ -1675,7 +1675,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                       }}
                       disabled={!formData.vehicleId || !upgradeShop || aiUpgradeLoading}
                       style={{ ...btnSmallStyle, padding: '6px 14px', fontSize: 11, fontWeight: 700 }}
-                      title="调用大模型在当前车辆合法配件中选择组合，结果仍需通过本地 PI 校验"
+                      title="按车型配件证据筛选候选，并校验组合依赖和预测 PI 上界"
                     >
                       {aiUpgradeLoading ? '🧠 AI 求解中...' : '🧠 AI 智能改装'}
                     </button>
@@ -1687,9 +1687,10 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                         }
                       }}
                       disabled={!formData.vehicleId || !upgradeShop}
+                      title="按车型资料和已确认可调项估算，请以游戏内范围和试跑反馈为准"
                       style={{ ...btnPrimaryStyle, padding: '6px 20px', fontSize: 11, fontWeight: 700 }}
                     >
-                      {(!upgradeShop && formData.vehicleId) ? '加载物理资料中...' : '⚡ 生成物理推荐并进入调校 →'}
+                      {(!upgradeShop && formData.vehicleId) ? '加载物理资料中...' : '⚡ 生成起步参数并进入调校 →'}
                     </button>
                   </>
                 )}

@@ -188,7 +188,7 @@ function buildCommonSlots(profile, selections) {
   }
   const aspiration = selections.aspiration_swap?.optionId || 'stock';
   const selectedForcedInduction = ['aspiration_t', 'aspiration_tt', 'aspiration_pds', 'aspiration_cs'].includes(aspiration);
-  const forcedInduction = aspiration === 'stock' ? !['na', 'e', null].includes(profile.stockAspiration) : selectedForcedInduction;
+  const forcedInduction = aspiration === 'stock' ? ['t', 'tt', 'pds', 'cs'].includes(profile.stockAspiration) : selectedForcedInduction;
   if (forcedInduction) {
     for (const slot of [
       {
@@ -589,7 +589,7 @@ export function resolveUpgradeProfile(profile, selections = {}, context = {}) {
   }
 
   const tuneParameterMap = new Map();
-  for (const parameter of [...buildTuneParameters(profile, effectiveSelections, slots, context.driveType), ...(profile.tuneParameters || []).filter(parameter => isConditionMet(parameter.when, effectiveSelections))]) {
+  for (const parameter of [...buildTuneParameters(profile, effectiveSelections, slots, finalBaseDriveType), ...(profile.tuneParameters || []).filter(parameter => isConditionMet(parameter.when, effectiveSelections))]) {
     tuneParameterMap.set(parameter.id, { ...(tuneParameterMap.get(parameter.id) || {}), ...parameter });
   }
   const tuneParameters = [...tuneParameterMap.values()];
@@ -604,10 +604,12 @@ export function resolveUpgradeProfile(profile, selections = {}, context = {}) {
   return {
     status: profile.status || 'draft',
     source: profile.source || [],
+    stockSpecs: profile.stockSpecs || {},
+    stockAspiration: profile.stockAspiration || null,
     gameVersion: profile.gameVersion || null,
     basePi: profile.basePi || null,
     baseDriveType: profile.baseDriveType || null,
-    effectiveDriveType: selectedDriveType || context.driveType || profile.baseDriveType || null,
+    effectiveDriveType: selectedDriveType || finalBaseDriveType,
     commonTemplate: profile.commonTemplate || 'combustion_road',
     piStatus: 'formula_v1',
     prediction: formula.prediction,
@@ -924,16 +926,6 @@ export function validateTunePayload(profile, payload = {}) {
   }
   const validTargets = new Set([500, 600, 700, 800, 900, 998, 999]);
   if (mode === 'ai' && !validTargets.has(targetPi)) errors.push('AI 目标 PI 等级无效。');
-  if (mode === 'ai') {
-    const essentialByRace = {
-      dirt: [['tires_compound', 'rally'], ['suspension', 'rally']],
-      cross_country: [['tires_compound', 'offroad'], ['suspension', 'offroad']],
-      drift: [['suspension', 'drift'], ['differential', 'drift']]
-    };
-    for (const [slotId, optionId] of essentialByRace[payload.raceType] || []) {
-      if (parts[slotId]?.optionId !== optionId) errors.push(`AI ${payload.raceType} 方案缺少已确认的核心配件：${slotId}/${optionId}`);
-    }
-  }
   if (mode === 'ai' && upperEstimate !== null) {
     if (upperEstimate > targetPi) warnings.push(`AI 方案的保守 PI 上界 ${upperEstimate} 超过目标等级上限 ${targetPi}。`);
   } else if (mode === 'manual' && unknownPiCount > 0) {
