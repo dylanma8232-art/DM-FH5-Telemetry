@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { diagnoseFromTelemetry } from '../data/tunePresets.js'
 import { api } from '../services/api.js'
 import { convertFixesToSuggestedChanges } from '../utils/tuneForm.js'
@@ -17,7 +17,8 @@ function attachAbsoluteTargets(recommendations, formData, hasSavedTune) {
     ...item,
     changes: item.changes.map(change => {
       const path = RECOMMENDATION_PATHS[change.key]
-      const current = path ? Number(formData?.[path[0]]?.[path[1]]) : NaN
+      const raw = path && formData?.[path[0]]?.[path[1]]
+      const current = raw == null || raw === '' ? NaN : Number(raw)
       if (!hasSavedTune || !Number.isFinite(current)) return { ...change, current: null, target: null }
       const target = change.relative ? current * (1 + change.delta / 100) : current + change.delta
       return { ...change, current, target }
@@ -48,7 +49,12 @@ export function useTuneDiagnosis({
 
   const [telemetryPanelOpen, setTelemetryPanelOpen] = useState(true)
   const [availableSessions, setAvailableSessions] = useState([])
-  const [selectedSessionId, setSelectedSessionId] = useState('')
+  const [selectedSessionId, updateSelectedSessionId] = useState('')
+  const requests = useRef({ai:0,telemetry:0})
+  const setSelectedSessionId = id => {
+    requests.current.ai++; requests.current.telemetry++;
+    updateSelectedSessionId(id); setDiagnosing(false); setAiDiagnosing(false); setDiagnosisResult(null); setAiDiagnosis(null)
+  }
   const [diagnosing, setDiagnosing] = useState(false)
   const [diagnosisResult, setDiagnosisResult] = useState(null)
   const [telemetrySuggestions, setTelemetrySuggestions] = useState(null)
@@ -59,36 +65,42 @@ export function useTuneDiagnosis({
     const targetProblems = problemsInput || (selectedProblems.length > 0 ? selectedProblems : (selectedProblem ? [selectedProblem] : []))
     if (!targetProblems || targetProblems.length === 0) return
 
-    const tune = tuneInput || editingTune || formData
-    const tuneId = typeof tune === 'object' ? (tune.id || tune.tuneId || 'draft') : tune
+    const tune = (tuneInput && typeof tuneInput === 'object') ? tuneInput : formData
+    const tuneId = tune.id || tune.tuneId || (typeof editingTune === 'string' ? editingTune : editingTune?.id) || 'draft'
     const sessionId = sessionIdInput || selectedSessionId || null
 
+    const request = ++requests.current.ai
     try {
       setAiDiagnosing(true); setAiDiagnosis(null)
       const payload = {
         problems: targetProblems,
-        tune,
+        tune, reviewScope:reviewScope?.sessionId === sessionId ? reviewScope : undefined,
         sessionId
       }
       const result = await api.tunes.aiDiagnose(tuneId || 'draft', payload)
+      if (request !== requests.current.ai) return
       setAiDiagnosis(result.diagnosis || 'AI 多项驾驶问题诊断完毕。')
     } catch (error) {
+      if (request !== requests.current.ai) return
       setAiDiagnosis(`⚠️ AI 诊断请求失败：${error.message || '请检查 AI 接口配置与网络连接'}`)
     }
-    finally { setAiDiagnosing(false) }
+    finally { if (request === requests.current.ai) setAiDiagnosing(false) }
   }
 
   const runAiTelemetryDiagnosis = async () => {
     if (!selectedSessionId) return alert('请先选择一场比赛记录。')
-    const tuneId = typeof editingTune === 'object' ? (editingTune.id || editingTune.tuneId) : editingTune
+    const tuneId = typeof editingTune === 'string' ? editingTune : editingTune?.id || editingTune?.tuneId
+    const request = ++requests.current.ai
     try {
       setAiDiagnosing(true); setAiDiagnosis(null)
-      const result = await api.analysis.generateAiDiagnosis(selectedSessionId, { tuneId, formData, lapNum: reviewScope?.sessionId === selectedSessionId ? reviewScope.lapNum : null })
+      const result = await api.analysis.generateAiDiagnosis(selectedSessionId, { tuneId, formData, ...(reviewScope?.sessionId === selectedSessionId ? {lapNum:reviewScope.lapNum,...(reviewScope.start != null && reviewScope.end > reviewScope.start ? {start:reviewScope.start,end:reviewScope.end} : {})} : {}) })
+      if (request !== requests.current.ai) return
       setAiDiagnosis(result.diagnosis || 'AI 遥测分析完成，建议针对跑圈数据一键应用修正方案。')
     } catch (error) {
+      if (request !== requests.current.ai) return
       setAiDiagnosis(`⚠️ AI 遥测诊断失败：${error.message || '请检查 AI 接口配置与网络连接'}`)
     }
-    finally { setAiDiagnosing(false) }
+    finally { if (request === requests.current.ai) setAiDiagnosing(false) }
   }
 
   // 应用自愈建议预设
@@ -105,7 +117,8 @@ export function useTuneDiagnosis({
           updated[category] = { ...updated[category] }
           for (const [key, value] of Object.entries(params)) {
             if (key in updated[category]) {
-              updated[category][key] = updated[category][key] + value
+              const raw = updated[category][key]
+              if (raw !== '' && raw != null && Number.isFinite(Number(raw)) && Number.isFinite(value)) updated[category][key] = Number(raw) + value
             }
           }
         }
@@ -125,12 +138,13 @@ export function useTuneDiagnosis({
   }
 
   // 执行遥测诊断
-  const runTelemetryDiagnosis = async (targetSessionId = null) => {
+  const runTelemetryDiagnosis = async (targetSessionId = null, targetTune = null) => {
     const sessionId = targetSessionId || selectedSessionId
     if (!sessionId) {
-      alert('请先选择一个Session')
+      alert('请先选择一场比赛')
       return
     }
+    const request = ++requests.current.telemetry
     setDiagnosing(true)
     setDiagnosisResult(null)
     try {
@@ -142,13 +156,14 @@ export function useTuneDiagnosis({
         // 原实现仅在服务端非成功响应时使用本地诊断；网络错误仍应直接报错。
         if (error.status === undefined || reviewScope?.sessionId === sessionId) throw error
       }
+      if (request !== requests.current.telemetry) return
       if (result) {
-        const hasSavedTune = Boolean(editingTune?.id || editingTune?.tuneId)
+        const hasSavedTune = Boolean(targetTune?.id || (typeof editingTune === 'string' ? editingTune : editingTune?.id || editingTune?.tuneId))
         setDiagnosisResult({
           ...result,
           summary: reviewScope?.sessionId === sessionId ? [result.summary, reviewScope.turn, reviewScope.referenceLap != null && '参考第 '+(reviewScope.referenceLap+1)+' 圈',reviewScope.tuneId && '调校 '+reviewScope.tuneId].filter(Boolean).join(' · ') : result.summary,
           mode: hasSavedTune ? 'absolute' : 'delta',
-          recommendations: attachAbsoluteTargets(result.recommendations, formData, hasSavedTune),
+          recommendations: attachAbsoluteTargets(result.recommendations, targetTune || formData, hasSavedTune),
           issues: [],
           suggestedChanges: {}
         })
@@ -213,7 +228,8 @@ export function useTuneDiagnosis({
         }
       })
 
-      const rawResult = diagnoseFromTelemetry(adaptedTelemetry, formData)
+      if (request !== requests.current.telemetry) return
+      const rawResult = diagnoseFromTelemetry(adaptedTelemetry, targetTune || formData)
 
       if (Array.isArray(rawResult)) {
         const issues = rawResult.map(item => ({
@@ -251,13 +267,14 @@ export function useTuneDiagnosis({
         setDiagnosisResult(rawResult)
       }
     } catch (e) {
+      if (request !== requests.current.telemetry) return
       setDiagnosisResult({
         summary: '诊断失败: ' + e.message,
         issues: [],
         suggestedChanges: {}
       })
     } finally {
-      setDiagnosing(false)
+      if (request === requests.current.telemetry) setDiagnosing(false)
     }
   }
 
@@ -274,7 +291,8 @@ export function useTuneDiagnosis({
           updated[category] = { ...updated[category] }
           for (const [key, value] of Object.entries(params)) {
             if (key in updated[category]) {
-              updated[category][key] = updated[category][key] + value
+              const raw = updated[category][key]
+              if (raw !== '' && raw != null && Number.isFinite(Number(raw)) && Number.isFinite(value)) updated[category][key] = Number(raw) + value
             }
           }
         }

@@ -29,7 +29,7 @@ export function TuneCompareSection({
           padding: '10px 14px',
           marginBottom: 16,
           display: 'flex',
-          justifyContent: 'space-between',
+          flexWrap:'wrap', gap:8, justifyContent: 'space-between',
           alignItems: 'center'
         }}>
           <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -44,7 +44,7 @@ export function TuneCompareSection({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>赛道:</span>
-              <select
+              <select aria-label="对比赛道"
                 value={compareTrackId}
                 onChange={e => onSetCompareTrackId(e.target.value)}
                 style={{ ...inputStyle, width: 180, marginBottom: 0, padding: '4px 6px', fontSize: 11 }}
@@ -86,17 +86,19 @@ export function TuneCompareSection({
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, fontSize: 11 }}>
             <div style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>指标</div>
-            <div style={{ fontWeight: 700, color: 'var(--accent)' }}>{compareResult.tuneAName || '调校A'}</div>
-            <div style={{ fontWeight: 700, color: 'var(--warning)' }}>{compareResult.tuneBName || '调校B'}</div>
+            <div style={{ fontWeight: 700, color: 'var(--accent)' }}>{compareResult.tuneA?.name || '调校A'}</div>
+            <div style={{ fontWeight: 700, color: 'var(--warning)' }}>{compareResult.tuneB?.name || '调校B'}</div>
 
             <div style={{ color: 'var(--text-secondary)' }}>最佳圈速</div>
             <div style={{ fontFamily: 'monospace', fontWeight: 700 }}>{compareResult.tuneA?.bestLap ? formatTime(compareResult.tuneA.bestLap) : '-'}</div>
             <div style={{ fontFamily: 'monospace', fontWeight: 700 }}>{compareResult.tuneB?.bestLap ? formatTime(compareResult.tuneB.bestLap) : '-'}</div>
 
-            <div style={{ color: 'var(--text-secondary)' }}>平均圈速</div>
+            <div style={{ color: 'var(--text-secondary)' }}>各场最佳的平均值</div>
             <div style={{ fontFamily: 'monospace' }}>{compareResult.tuneA?.avgLap ? formatTime(compareResult.tuneA.avgLap) : '-'}</div>
             <div style={{ fontFamily: 'monospace' }}>{compareResult.tuneB?.avgLap ? formatTime(compareResult.tuneB.avgLap) : '-'}</div>
 
+            <div>各场最佳的中位数</div><div>{formatTime(compareResult.tuneA?.medianBest)}</div><div>{formatTime(compareResult.tuneB?.medianBest)}</div>
+            <div>有成绩的场次</div><div>{compareResult.tuneA?.validSessions ?? 0}</div><div>{compareResult.tuneB?.validSessions ?? 0}</div>
             <div style={{ color: 'var(--text-secondary)' }}>总圈数</div>
             <div style={{ fontFamily: 'monospace' }}>{compareResult.tuneA?.totalLaps || 0}</div>
             <div style={{ fontFamily: 'monospace' }}>{compareResult.tuneB?.totalLaps || 0}</div>
@@ -116,7 +118,7 @@ export function TuneCompareSection({
               color: 'var(--success)',
               textAlign: 'center'
             }}>
-              {compareResult.winner === 'A' ? compareResult.tuneAName : compareResult.tuneBName} 更快，领先 {formatTime(compareResult.diff)}
+              {compareResult.winner === 'A' ? compareResult.tuneA?.name : compareResult.tuneB?.name} 更快，领先 {formatTime(compareResult.diff)}
             </div>
           )}
         </div>

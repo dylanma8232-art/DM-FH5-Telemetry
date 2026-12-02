@@ -91,7 +91,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
               borderRadius: 8,
               padding: '12px 14px',
               display: 'grid',
-              gridTemplateColumns: '1fr 1fr 180px',
+              gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,180px),1fr))',
               gap: 12,
               alignItems: 'center',
               border: '1px solid rgba(255, 255, 255, 0.05)'
@@ -106,6 +106,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
                     const selected = tunes.find(t => t.id === e.target.value);
                     if (selected) {
                       setDiagnosisModalTune(selected);
+                      setPreviewFixData(null);
                       setDiagnosisResult(null);
                       setSelectedSessionId('');
                     }
@@ -133,6 +134,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
                     <select
                       value={selectedSessionId}
                       onChange={e => {
+                        setPreviewFixData(null);
                         setSelectedSessionId(e.target.value);
                         setDiagnosisResult(null);
                       }}
@@ -246,7 +248,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
                             return;
                           }
                           setSelectedSessionId(carSessions[0].id);
-                          runTelemetryDiagnosis(carSessions[0].id);
+                          runTelemetryDiagnosis(carSessions[0].id,diagnosisModalTune);
                         }}
                         disabled={diagnosing}
                         style={{
@@ -265,7 +267,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
 
                       <button
                         type="button"
-                        onClick={() => runTelemetryDiagnosis(selectedSessionId)}
+                        onClick={() => runTelemetryDiagnosis(selectedSessionId,diagnosisModalTune)}
                         disabled={!selectedSessionId || diagnosing}
                         style={{
                           ...btnPrimaryStyle,

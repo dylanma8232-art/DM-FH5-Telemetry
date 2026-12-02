@@ -3,6 +3,7 @@ import { api } from '../services/api.js'
 
 export const useTuneStore = create((set, get) => ({
   tunes: [],
+  tunesError:null,
   vehicles: {},
   tracks: [],
   tuneSessionStats: {},
@@ -13,9 +14,10 @@ export const useTuneStore = create((set, get) => ({
   loadTunes: async () => {
     try {
       const data = await api.tunes.list()
-      set({ tunes: Array.isArray(data) ? data : [] })
+      if (!Array.isArray(data)) throw new Error("方案列表格式无效")
+      set({ tunes:data,tunesError:null })
     } catch (e) {
-      set({ tunes: [] })
+      set({ tunesError:e.message || '加载方案失败' })
     }
   },
 

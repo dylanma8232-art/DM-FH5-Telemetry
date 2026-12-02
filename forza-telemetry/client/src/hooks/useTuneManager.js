@@ -1,3 +1,4 @@
+import { portableTune, generateShareCode, parseShareCode } from '../utils/tuneTransfer.js'
 import { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react'
 import {
   PART_CATEGORIES,
@@ -40,6 +41,7 @@ export function resolveEffectiveDriveType(parts, aiDrive, shop, vehicle) {
 export function useTuneManager({ onNavigate, navIntent }) {
   const {
     tunes,
+    tunesError,
     vehicles,
     tracks,
     tuneSessionStats,
@@ -464,7 +466,16 @@ export function useTuneManager({ onNavigate, navIntent }) {
 
 
 
+  const importedDraft = useRef(null)
+  const saving = useRef(false)
   const saveTune = async (overrideData = null) => {
+    if (saving.current) return
+    saving.current = true
+    setLoading(true)
+    try { return await persistDraft(overrideData) }
+    finally { saving.current=false; setLoading(false) }
+  }
+  const persistDraft = async (overrideData) => {
     const isOverride = Boolean(overrideData)
     const data = isOverride ? overrideData : formData
     const name = (data.name || '').trim()
@@ -577,7 +588,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
         carOrdinal: overrideData.carOrdinal || overrideData.vehicleId || null,
         basePi: overrideData.basePi || null,
         targetPi: overrideData.targetPi || null,
-        totalPi: Number.isFinite(Number(overrideData.totalPi)) ? Number(overrideData.totalPi) : null,
+        totalPi: overrideData.totalPi != null && overrideData.totalPi !== '' && Number.isFinite(Number(overrideData.totalPi)) ? Number(overrideData.totalPi) : null,
         piConfirmed: overrideData.piConfirmed === true,
         generationMode: overrideData.generationMode || 'manual',
         raceType: overrideData.raceType || null,
@@ -624,36 +635,10 @@ export function useTuneManager({ onNavigate, navIntent }) {
   // Round 3: 复制调校
   const duplicateTune = async (tune) => {
     try {
-      const payload = {
-        name: (tune.name || '未命名调校') + ' (副本)',
-        tags: [...(tune.tags || [])],
-        vehicleId: tune.vehicleId || null,
-        basePi: tune.basePi || null,
-        targetPi: tune.generationMode === 'ai' ? tune.targetPi : null,
-        totalPi: tune.totalPi ?? tune.estimatedPi ?? null,
-        generationMode: tune.generationMode === 'ai' ? 'ai' : 'manual',
-        raceType: tune.raceType || null,
-        segmentType: tune.segmentType || null,
-        driveType: tune.driveType || null,
-        tires: { ...tune.tires },
-        suspension: { ...tune.suspension },
-        drivetrain: { ...tune.drivetrain },
-        brakes: { ...tune.brakes },
-        aero: { ...tune.aero },
-        parts: { ...tune.parts },
-        freeMode: !!tune.freeMode
-      }
-      const newTune = await api.tunes.create(payload);
+      const payload = {...portableTune(tune),name:(tune.name || '未命名调校')+'（副本）'}
+      const {tune:created} = await api.tunes.create(payload)
       await loadTunes()
-      if (newTune && newTune.id) {
-        const updatedTunes = await api.tunes.list();
-        const found = Array.isArray(updatedTunes) && updatedTunes.find(t => t.id === newTune.id)
-        if (found) {
-          await loadVehicles()
-          startEdit(found)
-        }
-      }
-      alert('调校复制成功')
+      if (created) startEdit(created)
     } catch (e) { /* 复制调校失败 */
       alert('复制失败')
     }
@@ -661,6 +646,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
 
 
   const startEdit = (tune) => {
+    importedDraft.current = null
     // 在 setFormData 之前把 parts 存入 ref，vehicleId effect 会在 formData 更新后读取它
     pendingPartsRef.current = { ...getDefaultParts(), ...(tune.parts || {}) }
     setFormData({
@@ -698,6 +684,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
   }
 
   const startCreate = () => {
+    importedDraft.current = null
     draftVersionRef.current += 1
     pendingPartsRef.current = null
     setFormData(createDefaultFormData())
@@ -721,6 +708,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
   }
 
   const closeModal = () => {
+    importedDraft.current = null
     draftVersionRef.current += 1
     setShowModal(false)
     setEditingTune(null)
@@ -735,6 +723,9 @@ export function useTuneManager({ onNavigate, navIntent }) {
   }
 
   const selectVehicleForDraft = (vehicleId) => {
+    if (vehicleId && importedDraft.current) {
+      startEdit({...importedDraft.current,vehicleId,id:null}); return
+    }
     draftVersionRef.current += 1
     setFormData({ ...createDefaultFormData(), vehicleId })
     _setBuildMode(null)
@@ -843,12 +834,18 @@ export function useTuneManager({ onNavigate, navIntent }) {
     })
   }
 
+  const comparisonRequest = useRef(0)
+  useEffect(() => {
+    comparisonRequest.current++
+    setCompareResult(null);setCompareLoading(false)
+  },[compareMode,compareSelected,compareTrackId])
   const runCompare = async () => {
     if (compareSelected.length !== 2) return
     if (!compareTrackId) {
       alert('请先选择对比赛道')
       return
     }
+    const request = ++comparisonRequest.current
     setCompareLoading(true)
     try {
       const [tuneA, tuneB] = compareSelected
@@ -857,11 +854,11 @@ export function useTuneManager({ onNavigate, navIntent }) {
         tuneIdB: tuneB,
         trackId: compareTrackId
       })
-      setCompareResult(data)
+      if (request === comparisonRequest.current) setCompareResult(data)
     } catch (e) { /* 调校对比失败 */
-      alert('对比失败，请检查网络连接')
+      if (request === comparisonRequest.current) alert(e.message || '对比失败')
     } finally {
-      setCompareLoading(false)
+      if (request === comparisonRequest.current) setCompareLoading(false)
     }
   }
 
@@ -1327,16 +1324,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
       exportedAt: new Date().toISOString(),
       generator: 'forza-telemetry-tune-export',
       compatibility: 'v1,v2,v3',
-      tune: {
-        name: tune.name,
-        tags: tune.tags || [],
-        vehicleId: tune.vehicleId,
-        tires: tune.tires,
-        suspension: tune.suspension,
-        drivetrain: tune.drivetrain,
-        aero: tune.aero,
-        parts: tune.parts
-      }
+      tune: portableTune(tune)
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -1348,99 +1336,9 @@ export function useTuneManager({ onNavigate, navIntent }) {
   }
 
   // Round 4: 分享码工具函数（TextEncoder支持中文）
-  const SHARE_CODE_VERSION = 2
-  const uint8ToBase64 = (bytes) => {
-    let binary = ''
-    for (let i = 0; i < bytes.length; i++) {
-      binary += String.fromCharCode(bytes[i])
-    }
-    return btoa(binary)
-  }
-  const base64ToUint8 = (base64) => {
-    const cleanBase64 = String(base64 || '').replace(/[^A-Za-z0-9+/=]/g, '')
-    const binary = atob(cleanBase64)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i)
-    }
-    return bytes
-  }
-  const simpleChecksum = (str) => {
-    let hash = 0
-    for (let i = 0; i < str.length; i++) {
-      const c = str.charCodeAt(i)
-      hash = ((hash << 5) - hash) + c
-      hash |= 0
-    }
-    return Math.abs(hash) % 1000
-  }
-
-  // 生成分享码（TextEncoder编码 + 校验和）
-  const generateShareCode = (tune) => {
-    const compact = {
-      v: SHARE_CODE_VERSION,
-      n: tune.name,
-      vid: tune.vehicleId,
-      t: tune.tires,
-      s: tune.suspension,
-      d: tune.drivetrain,
-      a: tune.aero,
-      p: tune.parts
-    }
-    try {
-      const jsonStr = JSON.stringify(compact)
-      const encoder = new TextEncoder()
-      const bytes = encoder.encode(jsonStr)
-      // 校验和：对原始JSON字符串计算
-      const cs = simpleChecksum(jsonStr)
-      // 格式: base64(payload) + '.' + 3位校验和
-      return uint8ToBase64(bytes) + '.' + String(cs).padStart(3, '0')
-    } catch (e) {
-      return null
-    }
-  }
-
-  // 解析分享码（含校验和验证）
-  const parseShareCode = (code) => {
-    try {
-      const parts = code.trim().split('.')
-      const base64Part = parts[0]
-      const checksum = parts.length > 1 ? parseInt(parts[1], 10) : null
-
-      const bytes = base64ToUint8(base64Part)
-      const decoder = new TextDecoder()
-      const jsonStr = decoder.decode(bytes)
-      const decoded = JSON.parse(jsonStr)
-
-      // 校验和验证
-      if (checksum !== null) {
-        const expectedCs = simpleChecksum(jsonStr)
-        if (expectedCs !== checksum) {
-          return { error: '分享码校验失败，可能复制不完整，请重新复制' }
-        }
-      }
-
-      // 版本兼容性检查
-      const version = decoded.v || 1
-      if (version > SHARE_CODE_VERSION) {
-        return { error: `分享码版本 v${version} 高于当前支持的 v${SHARE_CODE_VERSION}，请更新软件` }
-      }
-
-      return {
-        name: decoded.n || '导入的调校',
-        tags: [],
-        // B06：`v` 是分享码协议版本号（通常为 1），严禁当作车型 ID 兜底；
-        // 旧码没有 vid 时保留空车型，由用户手动选择。
-        vehicleId: decoded.vid || decoded.carOrdinal || '',
-        tires: decoded.t || {},
-        suspension: decoded.s || {},
-        drivetrain: decoded.d || {},
-        aero: decoded.a || {},
-        parts: decoded.p || {}
-      }
-    } catch (e) {
-      return { error: '分享码格式无效，请检查后重试' }
-    }
+  const openImportedDraft = tune => {
+    startEdit({...tune,id:null}); importedDraft.current=tune; setWizardStep(1); setShareCodeModal(null); setImportPreview(null);
+    alert('请选择调校对应的车辆后保存。');
   }
 
   // 从文件导入调校
@@ -1451,24 +1349,13 @@ export function useTuneManager({ onNavigate, navIntent }) {
       const text = await file.text()
       const data = JSON.parse(text)
       const tune = data.tune || data
-      const payload = {
-        name: (tune.name || '导入调校') + '_导入',
-        tags: tune.tags || [],
-        vehicleId: tune.vehicleId || null,
-        tires: tune.tires || {},
-        suspension: tune.suspension || {},
-        drivetrain: tune.drivetrain || {},
-        brakes: tune.brakes || {},
-        aero: tune.aero || {},
-        parts: tune.parts || {},
-        notes: tune.notes || '',
-        description: tune.description || ''
-      }
+      const payload = {...portableTune(tune),name:(tune.name || '导入调校')+'_导入'}
+      if (!payload.vehicleId) { openImportedDraft(payload); return }
       await api.tunes.create(payload);
       await loadTunes()
       alert('调校导入成功')
     } catch (err) { /* 导入失败 */
-      alert('导入失败，请检查文件格式')
+      alert(err.message || '导入失败，请检查文件格式')
     } finally {
       e.target.value = ''
     }
@@ -1482,17 +1369,19 @@ export function useTuneManager({ onNavigate, navIntent }) {
       return
     }
     try {
+      if (!tune.vehicleId) { openImportedDraft(tune); return }
       await api.tunes.create(tune);
       await loadTunes()
       setShareCodeModal(null)
       setImportPreview(null)
       alert('调校导入成功')
     } catch (err) {
-      alert('导入失败')
+      alert(err.message || '导入失败')
     }
   }
 
   // Round 1: NumberInput 辅助函数，自动注入 defaultValue / highlighted / onResetDefault
+  const savedDraft = tunes.find(t=>t.id === editingTune)
   const ni = (category, field, extra = {}) => {
     const key = `${category}.${field}`
     let suggestedValue = undefined
@@ -1504,10 +1393,10 @@ export function useTuneManager({ onNavigate, navIntent }) {
       if (paramKey) {
         const fix = telemetrySuggestions.changes[paramKey]
         const originalValue = editingTune
-          ? (editingTune[category]?.[field])
+          ? (savedDraft?.[category]?.[field])
           : (formData[category]?.[field])
-        if (originalValue !== undefined && fix) {
-          suggestedValue = Number((originalValue + fix.delta).toFixed(2))
+        if (originalValue != null && originalValue !== '' && Number.isFinite(Number(originalValue)) && Number.isFinite(fix?.delta)) {
+          suggestedValue = Number((Number(originalValue) + fix.delta).toFixed(2))
         }
       }
     }
@@ -1649,7 +1538,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
     setVehicles,
     tracks,
     setTracks,
-    loading,
+    tunesError, loading,
     setLoading,
     showModal,
     setShowModal,
@@ -1771,9 +1660,6 @@ export function useTuneManager({ onNavigate, navIntent }) {
     upgradeShop,
     visiblePartCategories: upgradeShop?.slots || [],
     exportTune,
-    uint8ToBase64,
-    base64ToUint8,
-    simpleChecksum,
     generateShareCode,
     parseShareCode,
     handleImportFile,

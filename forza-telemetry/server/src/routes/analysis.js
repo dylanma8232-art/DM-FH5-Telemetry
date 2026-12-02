@@ -759,6 +759,9 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
   const vehicleDrivetrain = vehicle.drivetrain || vehicleDetail?.drivetrain || '未知';
 
   // 读取物理遥测统计（内存缓存，同 session 避免重复解压与计算）
+  const requestedVehicle = req.body?.formData?.vehicleId;
+  const capturedVehicle = session.vehicle?.ordinal ?? session.carOrdinal;
+  if (requestedVehicle && capturedVehicle != null && String(requestedVehicle) !== String(capturedVehicle)) return res.status(422).json({error:'比赛车辆与调校车辆不同'});
   const scope = req.body?.lapNum == null ? '整场' : '第 ' + (Number(req.body.lapNum)+1) + ' 圈';
   const rawData = selectReviewFrames(session.data || [], req.body);
   if (!rawData.length) return res.status(422).json({error:'当前范围缺少遥测数据'});

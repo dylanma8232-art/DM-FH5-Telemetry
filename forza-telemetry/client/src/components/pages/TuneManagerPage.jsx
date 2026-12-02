@@ -21,7 +21,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     tunes,
     vehicles,
     tracks,
-    loading,
+    tunesError, loadTunes, loading,
     showModal,
     editingTune,
     setSearchQuery,
@@ -59,7 +59,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     setAiRaceType,
     segmentType,
     setSegmentType,
-    availableSessions,
+    availableSessions, loadTelemetrySessions,
     selectedSessionId,
     setSelectedSessionId,
     diagnosing,
@@ -154,6 +154,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
       return;
     }
     setDiagnosisModalTune(targetTune);
+    setPreviewFixData(null);
+    loadTelemetrySessions();
     setDiagnosisResult(null);
     setSelectedSessionId('');
   };
@@ -202,7 +204,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
       if (!updatedTune[category]) updatedTune[category] = {};
       for (const [key, value] of Object.entries(params)) {
         const curVal = updatedTune[category][key];
-        const oldValNum = Number.isFinite(Number(curVal)) ? Number(curVal) : 0;
+        if (curVal == null || curVal === '' || !Number.isFinite(Number(curVal)) || !Number.isFinite(Number(value))) continue;
+        const oldValNum = Number(curVal);
         const newValNum = Number((oldValNum + Number(value)).toFixed(2));
         updatedTune[category][key] = newValNum;
 
@@ -218,6 +221,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
       }
     }
 
+    if (!items.length) { setUnlockToast('缺少已知的当前参数，无法生成修改预览'); return; }
     setPreviewFixData({
       tune: updatedTune,
       originalTune: tune,
@@ -235,7 +239,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     if (!previewFixData) return;
     try {
       const res = await saveTune(previewFixData.tune);
-      const savedTune = res?.tune || previewFixData.tune;
+      if (!res?.tune) return;
+      const savedTune = res.tune;
       setUnlockToast(`✅ 参数修正已成功写入并保存至数据库！（修改了 ${previewFixData.items.length} 项物理参数）`);
       setDiagnosisModalTune(savedTune);
       setPreviewFixData(null);
@@ -594,6 +599,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
       </div>
 
       {/* 对比控制栏与结果（A7-7 已抽出为 TuneCompareSection） */}
+      {tunesError && <p role="alert">调校列表刷新失败 · {tunesError} <button onClick={loadTunes}>重新加载</button></p>}
       <TuneCompareSection
         compareMode={compareMode}
         compareSelected={compareSelected}
@@ -621,7 +627,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
       ) : (
         <div style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 320px), 1fr))',
           gap: 12
         }}>
           {filteredTunes.map(tune => {
@@ -642,7 +648,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                 {/* 卡片头部 */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
                   {compareMode && (
-                    <div
+                    <button type="button" aria-label={"对比方案"+tune.name} aria-pressed={compareSelected.includes(tune.id)}
                       onClick={() => toggleSelectForCompare(tune.id)}
                       style={{
                         width: 22,
@@ -662,7 +668,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                       }}
                     >
                       {compareSelected.includes(tune.id) ? '✓' : ''}
-                    </div>
+                    </button>
                   )}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
@@ -1718,7 +1724,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                     </button>
                     <button
                       type="button"
-                      onClick={saveTune}
+                      onClick={() => saveTune()}
                       disabled={loading}
                       style={{
                         ...btnPrimaryStyle,

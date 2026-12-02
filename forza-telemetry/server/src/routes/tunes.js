@@ -1,6 +1,9 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { stateManager } from '../services/state-manager.js';
-import { saveJSON, loadJSON } from '../utils/helpers.js';
+import { randomUUID } from 'node:crypto';
+import { commitTune } from '../storage/tune-store.js';
+import { selectReviewFrames } from '../services/race-review.js';
+import { loadJSON } from '../utils/helpers.js';
 import { validateTunePayload } from '../services/upgrade-catalog.js';
 import { saveTuneSchema, formatZodError } from '../utils/schemas.js';
 import { loadSession } from '../storage/session-db.js';
@@ -23,7 +26,7 @@ const selectionSignature = (selections = {}) => Object.entries(selections)
   .join('|');
 
 function saveCombinationObservation(vehicleId, confirmedPi, estimate, normalizedParts, piConfirmed) {
-  if (!piConfirmed || !vehicleId || !Number.isFinite(Number(confirmedPi))) return;
+  if (!piConfirmed || !vehicleId || confirmedPi == null || !Number.isFinite(Number(confirmedPi))) return;
   try {
     sqliteDb.savePiObservation({
       vehicleId,
@@ -39,7 +42,7 @@ function saveCombinationObservation(vehicleId, confirmedPi, estimate, normalized
 
 
 
-const DATA_DIR = stateManager.DATA_DIR;
+
 const upgradesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../config/upgrades');
 
 const loadUpgradeProfile = vehicleId => {
@@ -73,20 +76,25 @@ router.post('/:tuneId/ai-diagnosis', express.json(), asyncHandler(async (req, re
 
   if (problems.length === 0) return res.status(400).json({ error: '请至少选择一个驾驶体验问题。' });
 
-  const vehicleId = reqTune?.vehicleId;
+  const vehicleId = reqTune?.vehicleId ?? reqTune?.carOrdinal;
   const vehicle = stateManager.vehicles[vehicleId] || {};
   
   let sessionTelemetryMetrics = null;
   const sessionId = req.body?.sessionId;
   if (sessionId) {
+    if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) return res.status(400).json({error:'比赛编号无效'});
     const session = loadSessionData(sessionId);
+    if (!session) return res.status(404).json({error:'找不到所选比赛'});
     if (session) {
-      const rawData = session.data || [];
+      const car = session.vehicle?.ordinal ?? session.carOrdinal;
+      if (car != null && vehicleId != null && String(car) !== String(vehicleId)) return res.status(422).json({error:'比赛车辆与调校车辆不同'});
+      const rawData = selectReviewFrames(session.data || [],req.body.reviewScope || {});
+      if (req.body.reviewScope?.lapNum != null && !rawData.length) return res.status(422).json({error:'所选圈或区间没有遥测样本'});
       const physicsAnalysis = generateTelemetryTuningRecommendations(rawData);
       const bestLapVal = session.bestLapTime || session.laps?.best;
       sessionTelemetryMetrics = {
         track: session.trackName || session.track || '未知赛道',
-        bestLap: bestLapVal ? `${bestLapVal}s` : '有效',
+        bestLap: bestLapVal ? `${bestLapVal}s` : '暂无',
         sensorEvidence: physicsAnalysis.recommendations?.map(r => `【${r.title}】${r.evidence}`) || [],
         summary: physicsAnalysis.summary
       };
@@ -98,11 +106,11 @@ router.post('/:tuneId/ai-diagnosis', express.json(), asyncHandler(async (req, re
   if (!isAiConfigured()) {
     const evidenceText = sessionTelemetryMetrics?.sensorEvidence?.length > 0
       ? `• **遥测传感器实测物理证据**：\n  ${sessionTelemetryMetrics.sensorEvidence.join('\n  ')}\n`
-      : '• **遥测比赛数据**：未绑定遥测记录（已基于该车已有已调物理参数分析）\n';
+      : sessionTelemetryMetrics ? '• 当前范围证据不足。' : '• **遥测比赛数据**：未绑定遥测记录（已基于该车已有已调物理参数分析）\n';
 
     return res.json({
       diagnosis: `🔬 **针对复合驾驶问题「${problemNamesStr}」的赛车工程调校诊断报告**：\n\n` +
-        `• **当前已调参数关联**：前/后胎压 ${reqTune?.tires?.frontPressure || '-'}/${reqTune?.tires?.rearPressure || '-'} bar；前/后防倾杆 ${reqTune?.suspension?.frontARB || '-'}/${reqTune?.suspension?.rearARB || '-'}；前/后弹簧 ${reqTune?.suspension?.frontSpring || '-'}/${reqTune?.suspension?.rearSpring || '-'} kgf/mm；差速加速 ${reqTune?.drivetrain?.diffAccel || '-'}%。\n` +
+        `• **当前已调参数关联**：前/后胎压 ${reqTune?.tires?.frontPressure ?? '-'}/${reqTune?.tires?.rearPressure ?? '-'} bar；前/后防倾杆 ${reqTune?.suspension?.frontARB ?? '-'}/${reqTune?.suspension?.rearARB ?? '-'}；前/后弹簧 ${reqTune?.suspension?.frontSpring ?? '-'}/${reqTune?.suspension?.rearSpring ?? '-'} kgf/mm；差速加速 ${reqTune?.drivetrain?.diffAccel ?? '-'}%。\n` +
         (sessionTelemetryMetrics ? `• **实测遥测比赛关联**：赛道 [${sessionTelemetryMetrics.track}] (最佳圈速: ${sessionTelemetryMetrics.bestLap})\n` + evidenceText : evidenceText) +
         `• **物理根因剖析**：${problems.map(p => `【${p.name}】${p.description || ''}`).join('；')}\n` +
         `• **对症调整建议**：推荐点击下方「生成拟修正对比预览」查看针对这 ${problems.length} 项问题的综合物理参数调整。`
@@ -110,7 +118,7 @@ router.post('/:tuneId/ai-diagnosis', express.json(), asyncHandler(async (req, re
   }
 
   const editable = Object.entries({ ...(reqTune?.tires || {}), ...(reqTune?.suspension || {}), ...(reqTune?.drivetrain || {}), ...(reqTune?.brakes || {}), ...(reqTune?.aero || {}) })
-    .filter(([, value]) => Number.isFinite(Number(value))).map(([key]) => key);
+    .filter(([, value]) => value != null && value !== '' && Number.isFinite(Number(value))).map(([key]) => key);
 
   const prompt = `【车辆信息】: ${vehicle.name || '未知车型'} (${vehicle.class || ''} ${vehicle.performanceIndex || ''})\n` +
     `【已有调校参数】: ${JSON.stringify(reqTune)}\n` +
@@ -139,7 +147,9 @@ router.post('/:tuneId/ai-diagnosis', express.json(), asyncHandler(async (req, re
 const nestedTuneKeys = ['tires', 'suspension', 'drivetrain', 'brakes', 'aero'];
 const mergeTunePayload = (current, patch) => {
   const merged = { ...current, ...patch };
-  for (const key of nestedTuneKeys) merged[key] = { ...(current?.[key] || {}), ...(patch?.[key] || {}) };
+  for (const key of nestedTuneKeys) {
+    if (patch[key] != null) merged[key] = { ...current?.[key], ...patch[key] };
+  }
   return merged;
 };
 
@@ -150,7 +160,7 @@ router.get('/', asyncHandler(async (req, res) => {
   const carOrdinal = req.query.carOrdinal ? parseInt(req.query.carOrdinal, 10) : null;
   const result = Object.values(stateManager.tunes).filter((t) => {
     if (carOrdinal !== null && carOrdinal !== undefined && !isNaN(carOrdinal)) {
-      return String(t.carOrdinal) === String(carOrdinal);
+      return String(t.carOrdinal ?? t.vehicleId) === String(carOrdinal);
     }
     return true;
   });
@@ -174,14 +184,10 @@ router.get('/compare', asyncHandler(async (req, res) => {
   }
   // 不同途径写入的 carOrdinal 可能是数字 123 或字符串 "123"，统一按字符串比对，
   // 避免同一台车被误判为「不同车辆」。其余对比逻辑保持不变。
-  const normalizedCarA = tuneA.carOrdinal === undefined || tuneA.carOrdinal === null ? '' : String(tuneA.carOrdinal);
-  const normalizedCarB = tuneB.carOrdinal === undefined || tuneB.carOrdinal === null ? '' : String(tuneB.carOrdinal);
-  if (normalizedCarA !== normalizedCarB) {
-    return res.status(400).json({ error: 'Tunes must be for the same car' });
-  }
-
-  const carOrdinal = tuneA.carOrdinal;
-
+  if (tuneIdA === tuneIdB) return res.status(400).json({error:'请选择两套不同的调校'});
+  const carOrdinal = tuneA.carOrdinal ?? tuneA.vehicleId;
+  const normalizedCarA = String(carOrdinal ?? '');
+  if (!normalizedCarA || normalizedCarA !== String(tuneB.carOrdinal ?? tuneB.vehicleId ?? '')) return res.status(400).json({error:'请选择同一辆车的两套调校'});
   const sessionsA = [];
   const sessionsB = [];
 
@@ -210,15 +216,15 @@ router.get('/compare', asyncHandler(async (req, res) => {
   });
 
   const calcStats = (sessions) => {
-    const validLaps = sessions.filter((s) => s.laps && s.laps.best > 0);
-    const lapTimes = validLaps.map((s) => s.laps.best);
-    const bestLap = lapTimes.length > 0 ? Math.min(...lapTimes) : 0;
-    const avgLap = lapTimes.length > 0 ? lapTimes.reduce((a, b) => a + b, 0) / lapTimes.length : 0;
-    const totalLaps = sessions.reduce((sum, s) => sum + (s.laps ? s.laps.count || 0 : 0), 0);
+    const times = sessions.map(s=>Number(s.laps?.best)).filter(n=>Number.isFinite(n) && n>0).sort((a,b)=>a-b);
+    const count = times.length;
+    const round = n => Number(n.toFixed(3));
+    const totalLaps = sessions.reduce((sum,s)=>sum+(Number(s.laps?.count)||0),0);
     return {
-      sessionCount: sessions.length,
-      bestLap: bestLap > 0 ? Number(bestLap.toFixed(3)) : 0,
-      avgLap: avgLap > 0 ? Number(avgLap.toFixed(3)) : 0,
+      sessionCount:sessions.length, validSessions:count,
+      bestLap:times[0] ?? 0,
+      medianBest:count ? round((times[Math.floor(count/2)]+times[Math.floor((count-1)/2)])/2) : null,
+      avgLap:count ? round(times.reduce((sum,t)=>sum+t,0)/count) : 0,
       totalLaps
     };
   };
@@ -254,7 +260,7 @@ router.post('/', express.json(), asyncHandler(async (req, res) => {
   const validation = validateTunePayload(loadUpgradeProfile(body.vehicleId), body);
   if (!validation.valid) return res.status(422).json({ error: '改装或调教校验失败', errors: validation.errors, warnings: validation.warnings });
 
-  const tuneId = 'tune_' + Date.now();
+  const tuneId = 'tune_' + randomUUID();
   const now = new Date().toISOString();
   const tune = {
     tuneId,
@@ -270,7 +276,7 @@ router.post('/', express.json(), asyncHandler(async (req, res) => {
     estimatedPi: validation.computed.unknownPiCount ? null : validation.computed.estimate,
     piUpperEstimate: validation.computed.upperEstimate,
     piStatus: validation.computed.status,
-    piConfirmed: body.piConfirmed === true,
+    piConfirmed: validation.computed.status === 'user_confirmed',
     validationWarnings: validation.warnings,
     generationMode: body.generationMode === 'assisted' ? 'assisted' : (body.generationMode === 'ai' ? 'ai' : 'manual'),
     raceType: body.generationMode === 'ai' ? body.raceType || 'road' : null,
@@ -290,17 +296,17 @@ router.post('/', express.json(), asyncHandler(async (req, res) => {
     tuningCapabilities: body.tuningCapabilities || null
   };
 
+  commitTune(tuneId,tune);
   // 触发 PI 增量自学习校准
   saveCombinationObservation(
     body.vehicleId, 
     validation.computed.confirmedPi, 
     validation.computed.estimate, 
     validation.normalizedParts,
-    body.piConfirmed
+    tune.piConfirmed
   );
 
-  stateManager.tunes[tuneId] = tune;
-  saveJSON(DATA_DIR + '/tunes.json', stateManager.tunes);
+
   res.json({ status: 'ok', tuneId, tune });
 
 
@@ -323,16 +329,20 @@ router.get('/:tuneId', asyncHandler(async (req, res) => {
 // 更新调校
 router.put('/:tuneId', express.json(), asyncHandler(async (req, res) => {
 
-  const tune = stateManager.tunes[req.params.tuneId];
-  if (!tune) {
+  const current = stateManager.tunes[req.params.tuneId];
+  if (!current) {
     return res.status(404).json({ error: 'Tune not found' });
   }
   const parsed = saveTuneSchema.partial().safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ error: '数据格式校验失败', errors: formatZodError(parsed.error) });
   }
-  const body = parsed.data;
+  const tune = {...current};
+  const body = Object.fromEntries(Object.entries(parsed.data).filter(([key])=>Object.hasOwn(req.body,key)));
   const candidate = mergeTunePayload(tune, body);
+  const changedBuild = String(candidate.vehicleId) !== String(current.vehicleId) || selectionSignature(candidate.parts) !== selectionSignature(current.parts);
+  const explicitMeasurement = body.piConfirmed === true && body.totalPi != null;
+  if (changedBuild && !explicitMeasurement) candidate.piConfirmed = false;
   const validation = validateTunePayload(loadUpgradeProfile(candidate.vehicleId), candidate);
   if (!validation.valid) return res.status(422).json({ error: '改装或调教校验失败', errors: validation.errors, warnings: validation.warnings });
   if (body.name !== undefined) tune.name = body.name;
@@ -349,7 +359,7 @@ router.put('/:tuneId', express.json(), asyncHandler(async (req, res) => {
   tune.estimatedPi = validation.computed.unknownPiCount ? null : validation.computed.estimate;
   tune.piUpperEstimate = validation.computed.upperEstimate;
   tune.piStatus = validation.computed.status;
-  if (body.piConfirmed !== undefined) tune.piConfirmed = body.piConfirmed === true;
+  tune.piConfirmed = validation.computed.status === 'user_confirmed';
   tune.validationWarnings = validation.warnings;
   tune.generationMode = candidate.generationMode === 'assisted' ? 'assisted' : (candidate.generationMode === 'ai' ? 'ai' : 'manual');
   tune.raceType = candidate.generationMode === 'ai' ? candidate.raceType || 'road' : null;
@@ -357,28 +367,28 @@ router.put('/:tuneId', express.json(), asyncHandler(async (req, res) => {
   if (body.tuningCapabilities !== undefined) tune.tuningCapabilities = body.tuningCapabilities || null;
   tune.driveType = ['fwd', 'rwd', 'awd'].includes(candidate.driveType) ? candidate.driveType : validation.resolved.effectiveDriveType;
   if (body.params !== undefined) tune.params = body.params;
-  if (body.tires !== undefined) tune.tires = body.tires;
-  if (body.suspension !== undefined) tune.suspension = body.suspension;
-  if (body.drivetrain !== undefined) tune.drivetrain = body.drivetrain;
-  if (body.brakes !== undefined) tune.brakes = body.brakes;
-  if (body.aero !== undefined) tune.aero = body.aero;
+  if (body.tires !== undefined) tune.tires = candidate.tires;
+  if (body.suspension !== undefined) tune.suspension = candidate.suspension;
+  if (body.drivetrain !== undefined) tune.drivetrain = candidate.drivetrain;
+  if (body.brakes !== undefined) tune.brakes = candidate.brakes;
+  if (body.aero !== undefined) tune.aero = candidate.aero;
   if (body.parts !== undefined) tune.parts = body.parts;
   if (body.notes !== undefined) tune.notes = body.notes;
   if (body.freeMode !== undefined) tune.freeMode = body.freeMode;
   tune.parts = validation.normalizedParts;
   tune.updatedAt = new Date().toISOString();
   
+  commitTune(req.params.tuneId,tune);
   // 触发 PI 增量自学习校准
   saveCombinationObservation(
     tune.vehicleId, 
     validation.computed.confirmedPi, 
     validation.computed.estimate, 
     validation.normalizedParts,
-    candidate.piConfirmed === true
+    explicitMeasurement && tune.piConfirmed
   );
 
-  stateManager.tunes[req.params.tuneId] = tune;
-  saveJSON(DATA_DIR + '/tunes.json', stateManager.tunes);
+
   res.json({ status: 'ok', tune });
 
 
@@ -391,8 +401,7 @@ router.delete('/:tuneId', asyncHandler(async (req, res) => {
   if (!stateManager.tunes[req.params.tuneId]) {
     return res.status(404).json({ error: 'Tune not found' });
   }
-  delete stateManager.tunes[req.params.tuneId];
-  saveJSON(DATA_DIR + '/tunes.json', stateManager.tunes);
+  commitTune(req.params.tuneId,null);
   res.json({ status: 'ok' });
 
 

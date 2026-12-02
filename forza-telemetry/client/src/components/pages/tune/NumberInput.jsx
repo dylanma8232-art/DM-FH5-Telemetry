@@ -114,9 +114,15 @@ export const NumberInput = React.memo(function NumberInput({
           padding: 0;
           line-height: 1;
         }
-        .param-row:hover .reset-icon-btn {
+        .param-row:hover .reset-icon-btn, .param-row:focus-within .reset-icon-btn {
           opacity: 1;
           pointer-events: auto;
+        }
+        @media (hover: none) {
+          .param-row .reset-icon-btn { opacity: 1; pointer-events: auto; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .param-row * { transition: none !important; }
         }
         .param-row .reset-icon-btn:hover {
           background: #58a6ff;
@@ -135,7 +141,7 @@ export const NumberInput = React.memo(function NumberInput({
         {defaultValue !== undefined && !locked && isOffDefault && onResetDefault && (
           <button
             type="button"
-            className="reset-icon-btn"
+            className="reset-icon-btn" aria-label={"重置"+label}
             onClick={(e) => { e.stopPropagation(); onResetDefault(); }}
             title={`重置到默认推荐值: ${defaultValue}`}
           >
@@ -170,7 +176,7 @@ export const NumberInput = React.memo(function NumberInput({
         <button
           type="button"
           disabled={locked}
-          onClick={() => adjust(-step)}
+          aria-label={"减少"+label} onClick={() => adjust(-step)}
           style={{
             background: 'var(--bg-tertiary)',
             border: '1px solid var(--border)',
@@ -192,7 +198,7 @@ export const NumberInput = React.memo(function NumberInput({
         </button>
 
         <input
-          type="range"
+          type="range" aria-label={label+"滑块"}
           min={min}
           max={max}
           step={step}
@@ -211,9 +217,9 @@ export const NumberInput = React.memo(function NumberInput({
         />
 
         <input
-          type="number"
+          type="number" aria-label={label}
           className={highlighted ? 'input-glow-recommended' : ''}
-          value={locked ? '-' : value}
+          value={locked ? '' : value ?? ''}
           onChange={handleChange}
           onBlur={handleBlur}
           min={min}
@@ -243,7 +249,7 @@ export const NumberInput = React.memo(function NumberInput({
         <button
           type="button"
           disabled={locked}
-          onClick={() => adjust(step)}
+          aria-label={"增加"+label} onClick={() => adjust(step)}
           style={{
             background: 'var(--bg-tertiary)',
             border: '1px solid var(--border)',

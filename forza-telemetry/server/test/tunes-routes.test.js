@@ -134,4 +134,9 @@ test('routes/tunes.js AI 诊断接口使用统一 session-db 加载 _summary.jso
   // 验证提取到了遥测证据，而不是回退为“未绑定遥测记录”
   assert.doesNotMatch(data.diagnosis, /未绑定遥测记录/);
   assert.match(data.diagnosis, /实测物理证据/);
+  const diagnose = async body => fetch('http://127.0.0.1:'+port+'/api/tunes/test_tune/ai-diagnosis',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const wrongCar = await diagnose({...diagnosisPayload,tune:{...diagnosisPayload.tune,vehicleId:'123'}});
+  assert.equal(wrongCar.status,422);
+  const noSuchLap = await diagnose({...diagnosisPayload,reviewScope:{lapNum:9}});
+  assert.equal(noSuchLap.status,422);
 });

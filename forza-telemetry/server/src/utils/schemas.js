@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 // 保存/修改调校的 API Schema
 export const saveTuneSchema = z.object({
-  name: z.string().min(1, '方案名称不能为空'),
+  name: z.string().trim().min(1, '方案名称不能为空'),
   vehicleId: z.any().nullable().optional(),
   description: z.string().optional().default(''),
   tags: z.array(z.string()).optional().default([]),
@@ -17,6 +17,7 @@ export const saveTuneSchema = z.object({
   basePi: z.number().nullable().optional(),
   freeMode: z.boolean().optional(),
   notes: z.string().optional().default(''),
+  params: z.record(z.string(),z.any()).optional(),
   tires: z.any().nullable().optional(),
   suspension: z.any().nullable().optional(),
   drivetrain: z.any().nullable().optional(),
