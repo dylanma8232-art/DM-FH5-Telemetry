@@ -38,6 +38,7 @@ export function loadSession(sessionId, tracks) {
         summary.trackName = actualTracks[summary.trackId].name;
       }
       
+      const inlineData = summary.data, inlinePositions = summary.positions;
       const loadDetailOnce = (obj) => {
         if (obj._detailLoaded) return;
         obj._detailLoaded = true;
@@ -93,12 +94,12 @@ export function loadSession(sessionId, tracks) {
             }
           } catch (e) {
             console.error(`[loadSession] 解压 ${sessionId} 细节数据失败:`, e.message);
-            obj._data = [];
-            obj._positions = [];
+            obj._data = inlineData || [];
+            obj._positions = inlinePositions || [];
           }
         } else {
-          obj._data = [];
-          obj._positions = [];
+          obj._data = inlineData || [];
+          obj._positions = inlinePositions || [];
         }
       };
 

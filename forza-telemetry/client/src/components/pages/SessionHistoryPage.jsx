@@ -1,3 +1,4 @@
+import { LapReview } from './session/LapReview';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { LoadingSpinner } from '../shared/LoadingSpinner';
 import { SessionChartsPanel } from './session/SessionChartsPanel';
@@ -28,7 +29,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
   const {
     sessions,
     vehiclesList,
-    selectedSession,
+    selectedSession, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap,
     setSelectedSession,
     analysis,
     sessionDetail,
@@ -160,6 +161,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
 
   // AI 诊断相关状态
   const [aiDiagnosisLoading, setAiDiagnosisLoading] = useState(false);
+  const [diagnosisHistory, setDiagnosisHistory] = useState([]);
   const [aiDiagnosisReport, setAiDiagnosisReport] = useState('');
   const [customQuestion, setCustomQuestion] = useState('');
   const [keyConfigured, setKeyConfigured] = useState(false);
@@ -197,6 +199,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
       if (selectedSessionRef.current === sid) {
         setKeyConfigured(data.keyConfigured);
         if (data.status === 'success') {
+          setDiagnosisHistory([...(data.history || []), data]);
           setAiDiagnosisReport(data.diagnosis);
           if (data.problemId) setSelectedIssueId(data.problemId);
           if (data.customQuestion) setCustomQuestion(data.customQuestion);
@@ -213,6 +216,8 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
 
   useEffect(() => {
     selectedSessionRef.current = selectedSession;
+    setDiagnosisHistory([]);
+    setCustomQuestion('');
     setAiDiagnosisReport('');
     setSelectedIssueId(null);
     if (selectedSession) {
@@ -258,6 +263,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
 
       if (data.status === 'success' && selectedSessionRef.current === diagnosisSessionId) {
         setAiDiagnosisReport(data.diagnosis);
+        setDiagnosisHistory(prev => [...prev,data]);
         toast('AI 智能诊断生成成功！', 'success');
       } else {
         toast(data.error || '生成失败，请重试', 'error');
@@ -323,7 +329,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
   const formatLapTime = (value) => {
     const numericValue = Number(value);
     if (!Number.isFinite(numericValue) || numericValue <= 0) return '--:--.---';
-    const seconds = numericValue > 1000 ? numericValue / 1000 : numericValue;
+    const seconds = numericValue / 1000;
     const minutes = Math.floor(seconds / 60);
     const remainder = seconds % 60;
     return `${minutes}:${remainder.toFixed(3).padStart(6, '0')}`;
@@ -359,58 +365,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
   };
 
   // 连续遥测信号聚合为事件，避免将采样点数量误认为驾驶失误次数。
-  const driverPerformanceStats = useMemo(() => {
-    if (!channelsData?.channels || channelsData.channels.length === 0) {
-      return { spinCount: 0, lockCount: 0, spinDurationSec: 0, lockDurationSec: 0, coastingTimeSec: 0, totalFrames: 0 };
-    }
-    let coastingFrames = 0;
-    const channels = channelsData.channels;
-    const lapTimeSec = analysis?.成绩?.总时长 ? analysis.成绩.总时长 / 1000 : 90;
-    const sampleSec = lapTimeSec / channels.length;
-    const drivetrain = analysis?.vehicle?.drivetrain || '';
-    const driveSlip = (c) => {
-      const front = Math.max(c.slipFL || 0, c.slipFR || 0);
-      const rear = Math.max(c.slipRL || 0, c.slipRR || 0);
-      if (drivetrain === 'FWD') return front;
-      if (drivetrain === 'RWD') return rear;
-      return Math.max(front, rear);
-    };
-    const eventSummary = (predicate) => {
-      const events = [];
-      let start = null;
-      channels.forEach((channel, index) => {
-        if (predicate(channel)) {
-          if (start === null) start = index;
-        } else if (start !== null) {
-          if (index - start >= 2) events.push({ start, end: index - 1 });
-          start = null;
-        }
-      });
-      if (start !== null && channels.length - start >= 2) events.push({ start, end: channels.length - 1 });
-      const durationSec = events.reduce((sum, event) => sum + (event.end - event.start + 1) * sampleSec, 0);
-      return { count: events.length, durationSec: Number(durationSec.toFixed(1)) };
-    };
-
-    channels.forEach(c => {
-      // 弯中无效滑行（油门 < 5 且刹车 < 5，同时车辆处于高速转向状态，即横向G力绝对值 > 0.35G，速度 > 30km/h）
-      if (c.throttle < 5 && c.brake < 5 && Math.abs(c.gLat || 0) > 0.35 && c.speed > 30) {
-        coastingFrames++;
-      }
-    });
-
-    const coastingTimeSec = Number(((coastingFrames / channels.length) * lapTimeSec).toFixed(1));
-    const spinEvents = eventSummary(c => c.throttle > 40 && driveSlip(c) > 0.15);
-    const lockEvents = eventSummary(c => c.brake > 40 && Math.min(c.slipFL || 0, c.slipFR || 0, c.slipRL || 0, c.slipRR || 0) < -0.15);
-
-    return {
-      spinCount: spinEvents.count,
-      lockCount: lockEvents.count,
-      spinDurationSec: spinEvents.durationSec,
-      lockDurationSec: lockEvents.durationSec,
-      coastingTimeSec,
-      totalFrames: channels.length
-    };
-  }, [channelsData, analysis]);
+  const driverPerformanceStats = channelsData?.events ?? { spinCount: 0, lockCount: 0, spinDurationSec: 0, lockDurationSec: 0, coastingTimeSec: 0, totalFrames: 0 };
 
   // 优先显示有参考速度的速度赤字；没有参考时仍显示最慢的三个弯心，避免重点弯道区空白。
   const worstCorners = useMemo(() => {
@@ -446,7 +401,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
     const normalizeToMs = (value) => {
       const numericValue = Number(value);
       if (!Number.isFinite(numericValue) || numericValue <= 0) return 0;
-      return numericValue < 1000 ? numericValue * 1000 : numericValue;
+      return numericValue * 1000;
     };
     const currentLap = normalizeToMs(analysis?.成绩?.最快圈速 || selectedSummary?.laps?.best);
     const theoreticalBest = normalizeToMs(advancedData?.theoreticalBest?.time);
@@ -557,7 +512,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
     const reference = turn.recommended || {};
     const delta = (key) => Math.round((current[key] || 0) - (reference[key] || 0));
     const speedText = (key) => {
-      if (!reference[key]) return '暂无参考速度';
+      if (!reference[key]) return '暂无路书目标速度';
       const value = delta(key);
       return value === 0 ? '与参考持平' : value > 0 ? `快 ${value} km/h` : `慢 ${Math.abs(value)} km/h`;
     };
@@ -788,9 +743,9 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
     const normalized = laps
       .map((lap) => {
         const raw = Number(lap.totalTime);
-        const totalSeconds = raw > 1000 ? raw / 1000 : raw;
+        const totalSeconds = raw;
         return Number.isFinite(totalSeconds) && totalSeconds > 0
-          ? { lap: lap.lap, totalSeconds }
+          ? { lap: lap.lap + 1, totalSeconds }
           : null;
       })
       .filter(Boolean);
@@ -1065,8 +1020,9 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 100px)' }}>
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+        <style>{'@media(max-width:600px){.race-list[data-detail="true"]{display:none!important}.race-list{width:100%!important}.race-detail[data-open="false"]{display:none}.race-detail{min-width:0;padding:8px!important}.race-back{display:block!important}}'}</style>
         {/* 左侧边栏：比赛记录列表 */}
-        <div style={{
+        <div className="race-list" data-detail={!!selectedSession} style={{
           width: sidebarCollapsed ? 0 : 300,
           borderRight: sidebarCollapsed ? 'none' : '1px solid var(--border)',
           display: 'flex',
@@ -1134,7 +1090,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
             <input
               value={sessionSearchQuery}
               onChange={e => setSessionSearchQuery(e.target.value)}
-              placeholder="按赛道名搜索..."
+              placeholder="搜索赛道、车辆、日期或记录状态"
               style={{
                 width: '100%',
                 padding: '6px 10px',
@@ -1207,7 +1163,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
                             </button>
                           )}
                           <span style={{ fontSize: 9, color: '#484f58' }}>
-                            {session.autoRecorded ? '自动' : '手动'}
+                            {session.hasDetail ? '有遥测' : '摘要'} · {session.autoRecorded == null ? '历史记录' : session.autoRecorded ? '自动' : '手动'}
                           </span>
                         </span>
                       </div>
@@ -1269,7 +1225,8 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
         </div>
 
         {/* 右侧明细面板 */}
-        <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>
+        <div className="race-detail" data-open={!!selectedSession} style={{ flex: 1, overflow: 'auto', padding: 16 }}>
+          {selectedSession && <button className="race-back" style={{display:'none'}} onClick={()=>setSelectedSession(null)}>返回比赛列表</button>}
           {loading ? (
             <LoadingSpinner />
           ) : selectedSession && analysis ? (
@@ -1359,7 +1316,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
                   单场遥测分析 ({selectedSession.substring(0, 8)})
                 </span>
                 <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>导出</span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>{selectedLap == null ? '导出整场' : '导出第 '+(selectedLap+1)+' 圈'}</span>
                   {[
                     { label: '标准 CSV', title: '导出标准遥测 CSV（含 UTF-8 BOM）', onClick: () => exportCSV(selectedSession) },
                     { label: '增强 CSV', title: '导出物理增强 CSV（胎温/悬挂/G力）', onClick: () => exportEnhancedCSV(selectedSession) },
@@ -1387,6 +1344,8 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
                 </span>
               </div>
 
+              {analysis.unavailable?.length > 0 && <p>暂时无法计算：{analysis.unavailable.join('、')}</p>}
+              <LapReview {...{analysis, sessions, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap}} advanced={advancedData} />
               {/* 主标签始终占满详情区宽度，地图和内容都从标签下方开始。 */}
               <div style={{ display: 'flex', gap: 8, marginBottom: 12, borderBottom: '1px solid #30363d', paddingBottom: 12, position: 'sticky', top: 0, background: 'var(--bg-primary)', zIndex: 12 }}>
                 {[
@@ -1606,7 +1565,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, color: '#8b949e' }}>
                               <span>车速: {corner.apexSpeedKmh.toFixed(0)} 千米/小时</span>
-                              <span>{corner.hasReference ? `参考: ${corner.refApexSpeedKmh.toFixed(0)} 千米/小时` : '暂无参考速度'}</span>
+                              <span>{corner.hasReference ? `路书目标: ${corner.refApexSpeedKmh.toFixed(0)} 千米/小时` : '暂无路书目标速度'}</span>
                             </div>
                           </div>
                         );
@@ -1624,6 +1583,9 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
               {activeTab === 'ai_coach' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
+                  {diagnosisHistory.length > 1 && <label>历史问诊 <select value={diagnosisHistory.findIndex(d=>d.diagnosis===aiDiagnosisReport)} onChange={e=>{
+                    const report=diagnosisHistory[Number(e.target.value)]; setAiDiagnosisReport(report.diagnosis); setCustomQuestion(report.customQuestion || ''); setSelectedIssueId(report.problemId || null);
+                  }}>{diagnosisHistory.map((d,i)=><option key={i} value={i}>{new Date(d.generatedAt).toLocaleString()} · {d.customQuestion || '驾驶问题诊断'}</option>)}</select></label>}
                   {/* 置顶说明 */}
                   <div style={guideCardStyle}>
                     <div style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 11, marginBottom: 8 }}>🤖 AI 赛车教练问诊</div>

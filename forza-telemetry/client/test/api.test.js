@@ -240,3 +240,17 @@ test('AI 连通性自检使用 test 子端点并透传当前表单配置', async
     globalThis.fetch = originalFetch;
   }
 });
+
+test('圈比较传递场次、参考与区间，标记使用 PUT 并保留失败原因', async t => {
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    calls.push({url,options});
+    return new Response(JSON.stringify(calls.length===3?{error:'标记失败'}:{}),{status:calls.length===3?400:200});
+  });
+  await api.analysis.getAdvanced('s',3,30,100,0,1,'old');
+  assert.equal(calls[0].url,'/api/analysis/s/advanced?sectors=3&referenceId=old&referenceLap=1&lapNum=0&startDist=30&endDist=100');
+  await api.sessions.labelLap('s',0,'事故');
+  assert.equal(calls[1].url,'/api/sessions/s/laps/0/label');assert.equal(calls[1].options.method,'PUT');
+  assert.deepEqual(JSON.parse(calls[1].options.body),{label:'事故'});
+  await assert.rejects(api.sessions.labelLap('s',0,'bad'),err=>err.status===400);
+});

@@ -121,7 +121,8 @@ export function filterSessions(sessions, sessionSearchQuery, trackFilter) {
     const vehicleName = session.vehicle?.name || '';
     const matchSearch = !normalizedSearch ||
       trackName.toLowerCase().includes(normalizedSearch) ||
-      vehicleName.toLowerCase().includes(normalizedSearch);
+      vehicleName.toLowerCase().includes(normalizedSearch) || String(session.savedAt || '').includes(normalizedSearch) ||
+      (session.hasDetail ? '有遥测' : '摘要').includes(normalizedSearch);
     const matchTrack = !trackFilter || session.trackId === trackFilter || trackName === trackFilter;
     return matchSearch && matchTrack;
   });

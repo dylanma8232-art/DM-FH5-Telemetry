@@ -1,5 +1,5 @@
 import { asyncHandler } from "../utils/asyncHandler.js";
-import { analyzeSectors } from '../services/physics-analyzer.js';
+import { collectLaps, compareSectors } from '../services/race-review.js';
 import { stateManager } from '../services/state-manager.js';
 import { loadSession } from '../storage/session-db.js';
 import { listSummaryFileNames, readSummaries } from '../storage/session-store.js';
@@ -162,6 +162,7 @@ router.get('/trend', asyncHandler(async (req, res) => {
 
   const sessions = [];
   const allSectorData = [];
+  let referenceLap, referenceRevision;
 
   let files = [];
   try {
@@ -178,9 +179,13 @@ router.get('/trend', asyncHandler(async (req, res) => {
       if (String(summary.vehicle?.ordinal) !== String(vehicleOrdinal)) return;
       const s = loadSession(summary.id);
       if (!s) return;
-      const sectorResult = analyzeSectors(s.positions || [], 3, s.laps?.best || 0);
-      const totalSectorTime = sectorResult ? sectorResult.sectors.reduce((sum, se) => sum + se.sectorTime, 0) : 0;
-      const isValid = sectorResult && totalSectorTime > 20;
+      const eligible = collectLaps(s.data || []).filter(l => l.time > 0 && !s.trainingLabels?.[l.number]);
+      const matched = referenceLap && referenceRevision !== (s.geometryRevision ?? null) ? [] : compareSectors(eligible, 3, null, referenceLap);
+      if (!referenceLap && matched.length) {
+        referenceLap = eligible.find(l => l.number === matched[0].ln);
+        referenceRevision = s.geometryRevision ?? null;
+      }
+      const bestRow = matched.reduce((best,l) => !best || l.totalTime < best.totalTime ? l : best, null);
       sessions.push({
         sessionId: s.id,
         savedAt: s.savedAt,
@@ -189,11 +194,9 @@ router.get('/trend', asyncHandler(async (req, res) => {
         lapCount: s.laps?.count || 0,
         tuneId: s.tuneId || null,
         tuneName: s.tuneId && stateManager.tunes[s.tuneId] ? stateManager.tunes[s.tuneId].name : null,
-        sectors: isValid ? sectorResult.sectors.map((se) => se.sectorTime) : []
+        sectors: bestRow?.sectorTimes || []
       });
-      if (isValid) {
-        allSectorData.push({ sessionId: s.id, sectors: sectorResult.sectors });
-      }
+      for (const row of matched) allSectorData.push({sessionId:s.id, lap:row.ln, sectors:row.sectorTimes});
     } catch (e) {}
   });
   sessions.sort((a, b) => new Date(a.savedAt) - new Date(b.savedAt));
@@ -205,9 +208,9 @@ router.get('/trend', asyncHandler(async (req, res) => {
     const numSectors = allSectorData[0].sectors.length;
     for (let i = 0; i < numSectors; i++) {
       const times = [];
-      allSectorData.forEach(({ sectors: sessionSectors, sessionId }) => {
-        const st = sessionSectors[i]?.sectorTime;
-        if (st && st > 0) times.push({ st, sessionId });
+      allSectorData.forEach(({ sectors: sessionSectors, sessionId, lap }) => {
+        const st = sessionSectors[i];
+        if (st && st > 0) times.push({ st, sessionId, lap });
       });
       if (times.length === 0) continue;
       times.sort((a, b) => a.st - b.st);
@@ -221,7 +224,7 @@ router.get('/trend', asyncHandler(async (req, res) => {
       optimalSectors.push({
         sectorIndex: i + 1,
         optimalTime: best.st,
-        optimalSessionId: best.sessionId
+        optimalSessionId: best.sessionId, lap: best.lap
       });
       optimalLap += best.st;
     }

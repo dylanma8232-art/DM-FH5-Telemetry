@@ -101,6 +101,7 @@ export const api = {
       return get(`${P.session(id)}/telemetry/compact?${params.toString()}`);
     },
     delete: (id) => del(P.session(id)),
+    labelLap: (id, lap, label) => put(P.session(id) + '/laps/' + lap + '/label', { label }),
     linkTrack: (id, body) => put(`${P.session(id)}/track`, body),
     batchLinkTrack: (body) => put('/api/sessions/batch/track', body)
   },
@@ -108,21 +109,25 @@ export const api = {
     getOverview: (sessionId) => get(P.analysis(sessionId)),
     getDiagnosis: (sessionId) => get(`${P.analysis(sessionId)}/diagnosis`),
     getTuningRecommendations: (sessionId) => get(`${P.analysis(sessionId)}/tuning-recommendations`),
-    getChannels: (sessionId, step = 4, startDist = null, endDist = null) => {
+    getChannels: (sessionId, step = 4, startDist = null, endDist = null, lapNum = null) => {
       let url = `${P.analysis(sessionId)}/telemetry-channels?downsampleStep=${step}`;
+      if (lapNum != null) url += '&lapNum=' + encodeURIComponent(lapNum);
       if (startDist !== null && endDist !== null && !isNaN(startDist) && !isNaN(endDist)) {
         url += `&startDist=${startDist}&endDist=${endDist}`;
       }
       return get(url);
     },
-    getAdvanced: (sessionId, sectors = 10, startDist = null, endDist = null) => {
+    getAdvanced: (sessionId, sectors = 10, startDist = null, endDist = null, lapNum = null, referenceLap = null, referenceId = null) => {
       let url = `${P.analysis(sessionId)}/advanced?sectors=${sectors}`;
+      if (referenceId) url += '&referenceId=' + encodeURIComponent(referenceId);
+      if (referenceLap != null) url += '&referenceLap=' + encodeURIComponent(referenceLap);
+      if (lapNum != null) url += '&lapNum=' + encodeURIComponent(lapNum);
       if (startDist !== null && endDist !== null && !isNaN(startDist) && !isNaN(endDist)) {
         url += `&startDist=${startDist}&endDist=${endDist}`;
       }
       return get(url);
     },
-    getTurns: (sessionId) => get(`${P.analysis(sessionId)}/turns`),
+    getTurns: (sessionId, lapNum = null) => get(P.analysis(sessionId) + '/turns' + (lapNum == null ? '' : '?lapNum=' + encodeURIComponent(lapNum))),
     getAiDiagnosis: (sessionId) => get(`${P.analysis(sessionId)}/ai-diagnosis`),
     generateAiDiagnosis: (sessionId, body) => post(`${P.analysis(sessionId)}/ai-diagnosis`, body)
   },
@@ -171,7 +176,7 @@ export const api = {
     restoreResponse: (buffer) => postBinaryResponse('/api/backup/restore', buffer)
   },
   exports: {
-    downloadResponse: (format, sessionId) => getResponse(`/api/export/${format}/${sessionId}`)
+    downloadResponse: (format, sessionId, lapNum = null) => getResponse(`/api/export/${format}/${sessionId}` + (lapNum == null ? '' : '?lapNum=' + encodeURIComponent(lapNum)))
   },
   system: {
     getStatus: () => get('/api/status'),

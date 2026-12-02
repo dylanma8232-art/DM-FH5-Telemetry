@@ -51,5 +51,5 @@ test('报告导出为纯中文 HTML，包含赛道/车辆/圈速统计', () => {
 });
 
 test('导出格式白名单固定为 csv/json/report', () => {
-  assert.deepEqual([...EXPORT_FORMATS].sort(), ['csv', 'json', 'report']);
+  assert.deepEqual([...EXPORT_FORMATS].sort(), ['csv', 'enhanced', 'json', 'report']);
 });

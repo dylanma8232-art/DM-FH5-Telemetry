@@ -6,9 +6,7 @@ import {
   readSummaries,
   summaryExists,
   readSummarySync,
-  readSummaryByFileName,
-  writeSummary,
-  writeSummaryByFileName,
+  writeSummaryByFileNameSync,
   deleteSessionFiles
 } from '../storage/session-store.js';
 import {
@@ -52,25 +50,6 @@ router.get('/sessions', asyncHandler(async (req, res) => {
       let vehicle = data.vehicle || null;
       let ordinalKey = vehicle?.ordinal || data.carOrdinal;
 
-      // 若车辆信息缺失，自动按 savedAt 时间戳匹配 stateManager.vehicles 中最近使用的车辆
-      if ((!ordinalKey || ordinalKey <= 0) && data.savedAt && stateManager.vehicles) {
-        const sTime = new Date(data.savedAt).getTime();
-        let closestOrd = null;
-        let minDiff = Infinity;
-        Object.entries(stateManager.vehicles).forEach(([ord, vInfo]) => {
-          if (vInfo.lastUsed) {
-            const diff = Math.abs(new Date(vInfo.lastUsed).getTime() - sTime);
-            if (diff < minDiff) {
-              minDiff = diff;
-              closestOrd = ord;
-            }
-          }
-        });
-        if (closestOrd) {
-          ordinalKey = Number(closestOrd);
-        }
-      }
-
       if (ordinalKey && ordinalKey > 0) {
         const vehicleFromState = stateManager.vehicles ? stateManager.vehicles[String(ordinalKey)] : null;
         const carName = vehicle?.name || vehicleFromState?.name || carsDatabase[String(ordinalKey)] || `车辆 #${ordinalKey}`;
@@ -91,6 +70,8 @@ router.get('/sessions', asyncHandler(async (req, res) => {
       return {
         id: data.id,
         filename: f,
+        autoRecorded: data.autoRecorded,
+        geometryRevision: data.geometryRevision ?? null,
         trackName: trackName,
         trackId: data.trackId || null,
         vehicle: vehicle,
@@ -226,58 +207,58 @@ router.delete('/sessions/:id', asyncHandler(async (req, res) => {
 
 // 编辑比赛记录的赛道名称
 // 批量更新比赛记录的赛道名称
-router.put('/sessions/batch/track', express.json(), asyncHandler(async (req, res) => {
-
-  const { sessionIds, trackName, trackId } = req.body;
-  if (!sessionIds || !Array.isArray(sessionIds) || !trackName) {
-    return res.status(400).json({ error: 'sessionIds array and trackName are required' });
+router.put('/sessions/:id/laps/:lap/label', express.json(), asyncHandler(async (req, res) => {
+  const {id, lap} = req.params;
+  const label = req.body?.label;
+  if (!/^[a-zA-Z0-9_-]+$/.test(id) || !/^\d+$/.test(lap) || !['', '事故', '回退', '测试'].includes(label)) {
+    return res.status(400).json({error:'无效的圈标记'});
   }
+  if (!summaryExists(id)) return res.status(404).json({error:'找不到比赛'});
+  const summary = readSummarySync(id);
+  const labels = { ...summary.trainingLabels };
+  if (label) labels[lap] = label;
+  else delete labels[lap];
+  writeSummaryByFileNameSync(id + '_summary.json', {...summary, trainingLabels:labels});
+  invalidateAnalysisCache(id);
+  res.json({labels});
+}));
 
+function relink(id, trackId, trackName) {
+  const summary = readSummarySync(id);
+  const old = summary.trackId;
+  const next = trackId || old;
+  writeSummaryByFileNameSync(id + '_summary.json', { ...summary, trackName, trackId: next,
+    geometryRevision: old === next ? summary.geometryRevision : null });
+  if (old !== next) {
+    stateManager.decrementSessionCount(old);
+    stateManager.incrementSessionCount(next);
+  }
+  invalidateAnalysisCache(id);
+  cachedSessionsList = cachedLeaderboardsList = null;
+  stateManager.setLeaderboardCache(null);
+}
+
+router.put('/sessions/batch/track', express.json(), asyncHandler(async (req, res) => {
+  const { sessionIds, trackName, trackId } = req.body;
+  if (!Array.isArray(sessionIds) || !trackName) return res.status(400).json({error:'缺少比赛或赛道名称'});
+  const failed = [];
   let updatedCount = 0;
-
-  await Promise.all(sessionIds.map(async (sessionId) => {
-    const filename = `${sessionId}_summary.json`;
+  for (const id of new Set(sessionIds)) {
     try {
-      const data = await readSummaryByFileName(filename);
-      data.trackName = trackName;
-      if (trackId) data.trackId = trackId;
-      writeSummaryByFileName(filename, data);
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id)) throw Error('无效的记录编号');
+      relink(id, trackId, trackName);
       updatedCount++;
-    } catch (err) {
-      if (err.code !== 'ENOENT') {
-        throw err;
-      }
-    }
-  }));
-
-  res.json({ status: 'ok', updatedCount });
-
-
-
+    } catch { failed.push(id); }
+  }
+  res.json({ status:'ok', updatedCount, failed });
 }));
 
 router.put('/sessions/:id/track', express.json(), asyncHandler(async (req, res) => {
-
-  if (!summaryExists(req.params.id)) {
-    return res.status(404).json({ error: 'Session not found' });
-  }
-
-  const data = readSummarySync(req.params.id);
-  const newTrackName = req.body.trackName;
-  if (!newTrackName) {
-    return res.status(400).json({ error: 'trackName is required' });
-  }
-
-  data.trackName = newTrackName;
-  if (req.body.trackId) {
-    data.trackId = req.body.trackId;
-  }
-
-  writeSummary(req.params.id, data);
-  res.json({ status: 'ok', trackName: newTrackName });
-
-
-
+  if (!summaryExists(req.params.id)) return res.status(404).json({error:'找不到比赛'});
+  const {trackId, trackName} = req.body;
+  if (!trackName) return res.status(400).json({error:'缺少赛道名称'});
+  relink(req.params.id, trackId, trackName);
+  res.json({status:'ok', trackName});
 }));
 
 export default router;

@@ -202,6 +202,7 @@ async function main() {
   // 3. 确定最终 trackId 并处理赛道整合与重构逻辑
   let finalTrackId = sessionDataMeta.trackId;
   let resultTracksUpdate = null;
+  let geometryRevision = null;
 
   if (trackMode && trackMode.trackId) {
     const trackId = trackMode.trackId;
@@ -268,6 +269,7 @@ async function main() {
       const brTrackPath = path.join(tracksDir, `${trackId}.json.br`);
       await writeBrotliAsync(brTrackPath, trackDetail, 4);
 
+      geometryRevision = trackDetail.referenceGeometry?.revision ?? null;
       resultTracksUpdate = {
         id: trackId,
         name: trackDetail.name || sessionDataMeta.trackName,
@@ -320,6 +322,7 @@ async function main() {
     const brTrackPath = path.join(tracksDir, `${newTrackId}.json.br`);
     await writeBrotliAsync(brTrackPath, trackDetail, 4);
 
+    geometryRevision = trackDetail.referenceGeometry?.revision ?? null;
     resultTracksUpdate = {
       id: newTrackId,
       name: sessionDataMeta.trackName,
@@ -402,6 +405,8 @@ async function main() {
 
   const summaryData = {
     ...sessionDataMeta,
+    geometryRevision,
+    durationUnit: 'ms',
     trackId: finalTrackId, // 确保 trackId 正确关联
     vehicle: vehicleToSave,
     summary: {

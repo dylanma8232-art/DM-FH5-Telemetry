@@ -27,6 +27,10 @@ export function useSessionHistory({ onNavigate, navIntent }) {
     requests.current[key] = token;
     return () => requests.current[key] === token;
   }
+  const [selectedLap, setSelectedLap] = useState(null);
+  const [referenceId, setReferenceId] = useState('');
+  const [referenceLap, setReferenceLap] = useState(null);
+  const [labelRevision, setLabelRevision] = useState(0);
   const [analysis, setAnalysis] = useState(null);
   const [sessionDetail, setSessionDetail] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -197,7 +201,13 @@ export function useSessionHistory({ onNavigate, navIntent }) {
       return false;
     }
     try {
-      await api.sessions.batchLinkTrack({ sessionIds: ids, trackId, trackName });
+      const result = await api.sessions.batchLinkTrack({ sessionIds: ids, trackId, trackName });
+      if (result.failed?.length) {
+        setSelectedSessionIds(new Set(result.failed));
+        await loadSessions();
+        toast('已关联 '+result.updatedCount+' 场，失败记录仍被选中','warning');
+        return false;
+      }
       toast(`已将 ${ids.length} 条记录关联至「${trackName}」`, 'success');
       await loadSessions();
       return true;
@@ -321,6 +331,7 @@ export function useSessionHistory({ onNavigate, navIntent }) {
   // Round 2: 选中session时只加载 analysis + diagnosis（轻量），不加载完整session detail
   const loadAnalysis = async (sessionId) => {
     requests.current = {};
+    requests.current.sessionId = sessionId;
     const current = beginRequest('overview');
     setLoading(true);
     try {
@@ -339,6 +350,7 @@ export function useSessionHistory({ onNavigate, navIntent }) {
         setAdvancedData(null);
         setTurnsData(null);
       }
+      if (selectedSession !== sessionId) { setSelectedLap(null); setReferenceLap(null); setReferenceId(''); }
       setSelectedSession(sessionId);
       if (diagnosisData?.tuneId) {
         const tune = await api.tunes.get(diagnosisData.tuneId).catch(() => null);
@@ -369,16 +381,24 @@ export function useSessionHistory({ onNavigate, navIntent }) {
     }
   };
 
+  const labelLap = async (lap, label) => {
+    const sessionId = selectedSession;
+    try {
+      const { labels } = await api.sessions.labelLap(sessionId, lap, label);
+      setAnalysis(prev => prev?.sessionId === sessionId ? {...prev, trainingLabels:labels} : prev);
+      if (requests.current.sessionId === sessionId) setLabelRevision(revision => revision + 1);
+    } catch (e) { toast(e.message || '保存圈标记失败','error'); }
+  };
   const loadTelemetryChannels = async (startDist = null, endDist = null, force = false) => {
     if (!selectedSession) return;
-    if (!force && channelsData && channelsData.sessionId === selectedSession && startDist === null && endDist === null) return;
+    if (!force && channelsData?.selection === selectedLap && channelsData && channelsData.sessionId === selectedSession && startDist === null && endDist === null) return;
     setChannelsLoading(true);
     const current = beginRequest('channels');
     try {
-      const data = await api.analysis.getChannels(selectedSession, 4, startDist, endDist);
+      const data = await api.analysis.getChannels(selectedSession, 4, startDist, endDist, selectedLap);
       if (!current()) return;
       if (data) data.sessionId = selectedSession;
-      setChannelsData(data);
+      setChannelsData({ ...data, selection: selectedLap });
     } catch (e) {
       if (!current()) return;
       toast('加载遥测数据失败', 'error');
@@ -389,14 +409,14 @@ export function useSessionHistory({ onNavigate, navIntent }) {
 
   const loadAdvancedAnalysis = async (startDist = null, endDist = null, force = false) => {
     if (!selectedSession) return;
-    if (!force && advancedData && advancedData.sessionId === selectedSession && startDist === null && endDist === null) return;
+    if (!force && advancedData?.labelRevision === labelRevision && advancedData.selection === selectedLap && advancedData.reference === referenceLap && advancedData.referenceId === referenceId && advancedData.sessionId === selectedSession && startDist === null && endDist === null) return;
     setAdvancedLoading(true);
     const current = beginRequest('advanced');
     try {
-      const data = await api.analysis.getAdvanced(selectedSession, 10, startDist, endDist);
+      const data = await api.analysis.getAdvanced(selectedSession, 3, startDist, endDist, selectedLap, referenceLap, referenceId);
       if (!current()) return;
       if (data) data.sessionId = selectedSession;
-      setAdvancedData(data);
+      setAdvancedData({ ...data, labelRevision, selection: selectedLap, reference: referenceLap, referenceId });
     } catch (e) {
       if (!current()) return;
       console.error('加载高级分析失败', e);
@@ -407,13 +427,13 @@ export function useSessionHistory({ onNavigate, navIntent }) {
 
   const loadTurnsData = async () => {
     if (!selectedSession) return;
-    if (turnsData && turnsData.sessionId === selectedSession) return;
+    if (turnsData?.selection === selectedLap && turnsData && turnsData.sessionId === selectedSession) return;
     setTurnsLoading(true);
     const current = beginRequest('turns');
     try {
-      const data = await api.analysis.getTurns(selectedSession);
+      const data = await api.analysis.getTurns(selectedSession, selectedLap);
       if (!current()) return;
-      setTurnsData(data);
+      setTurnsData({ ...data, sessionId: selectedSession, selection: selectedLap });
     } catch (e) {
       if (!current()) return;
       toast('加载弯道数据失败', 'error');
@@ -434,7 +454,7 @@ export function useSessionHistory({ onNavigate, navIntent }) {
       loadAdvancedAnalysis();
       // 专业复盘已使用轻量级降采样通道，无需强制触发 100MB 全量底层文件解压
     }
-  }, [activeTab, selectedSession]);
+  }, [activeTab, selectedSession, selectedLap, referenceLap, referenceId, labelRevision]);
 
   // 赛道详情页：加载趋势数据（分段演进）
   useEffect(() => {
@@ -543,15 +563,15 @@ export function useSessionHistory({ onNavigate, navIntent }) {
   // ========== End 圈速排行榜函数 ==========
 
   // Round 5: 导出改为 fetch + blob 下载，失败时 toast 提示
-  const downloadBlob = async (format, sessionId, filename) => {
+  const downloadBlob = async (format, sessionId, filename, lapNum = null) => {
     try {
-      const res = await api.exports.downloadResponse(format, sessionId);
+      const res = await api.exports.downloadResponse(format, sessionId, lapNum);
       if (!res.ok) throw new Error('导出失败');
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
-      a.download = filename;
+      a.download = lapNum == null ? filename : '第'+(lapNum+1)+'圈_'+filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -562,77 +582,25 @@ export function useSessionHistory({ onNavigate, navIntent }) {
   };
 
   const exportCSV = (sessionId) => {
-    downloadBlob('csv', sessionId, 'telemetry_' + sessionId + '.csv');
+    downloadBlob('csv', sessionId, 'telemetry_' + sessionId + '.csv', selectedLap);
   };
 
   // Round 6: 增强版CSV导出 - 包含轮胎温度、悬挂行程、G力
-  const exportEnhancedCSV = async (sessionId) => {
-    try {
-      toast('正在生成增强版CSV...', 'info');
-      const detail = await api.sessions.get(sessionId);
-      const positions = detail.positions || detail.data || [];
-      if (positions.length === 0) {
-        toast('无遥测数据可导出', 'error');
-        return;
-      }
-      // 构建增强版CSV
-      const headers = [
-        'timestamp_ms', 'speed_kmh', 'gear', 'rpm', 'throttle_pct', 'brake_pct',
-        'steer_input', 'position_x', 'position_z',
-        'tire_temp_fl', 'tire_temp_fr', 'tire_temp_rl', 'tire_temp_rr',
-        'suspension_travel_fl', 'suspension_travel_fr', 'suspension_travel_rl', 'suspension_travel_rr',
-        'g_force_lateral', 'g_force_longitudinal', 'g_force_vertical',
-        'lap_number', 'is_drifting', 'is_abs_active', 'is_tc_active',
-        'accel_x', 'accel_y', 'accel_z'
-      ];
-      const rows = positions.map(p => [
-        p.timestampMS || p.timestamp || 0,
-        (p.speed || 0).toFixed(1),
-        p.gear || 0,
-        p.rpm || 0,
-        ((p.accel || 0) / 255 * 100).toFixed(1),
-        ((p.brake || 0) / 255 * 100).toFixed(1),
-        (p.steer || 0).toFixed(3),
-        (p.positionX || p.x || 0).toFixed(2),
-        (p.positionZ || p.z || 0).toFixed(2),
-        p.tireTempFL != null ? p.tireTempFL.toFixed(1) : '',
-        p.tireTempFR != null ? p.tireTempFR.toFixed(1) : '',
-        p.tireTempRL != null ? p.tireTempRL.toFixed(1) : '',
-        p.tireTempRR != null ? p.tireTempRR.toFixed(1) : '',
-        p.suspFL != null ? p.suspFL.toFixed(3) : '',
-        p.suspFR != null ? p.suspFR.toFixed(3) : '',
-        p.suspRL != null ? p.suspRL.toFixed(3) : '',
-        p.suspRR != null ? p.suspRR.toFixed(3) : '',
-        p.gLat != null ? p.gLat.toFixed(3) : '',
-        p.gLong != null ? p.gLong.toFixed(3) : '',
-        p.gVert != null ? p.gVert.toFixed(3) : '',
-        p.lapNumber || p.lap || 0,
-        p.isDrifting ? 1 : 0,
-        p.isAbsActive ? 1 : 0,
-        p.isTcActive ? 1 : 0,
-        p.gLat != null ? p.gLat.toFixed(3) : '',
-        p.gVert != null ? p.gVert.toFixed(3) : '',
-        p.gLong != null ? p.gLong.toFixed(3) : ''
-      ]);
-      const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-      const bom = '\uFEFF';
-      const blob = new Blob([bom + csv], { type: 'text/csv;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'telemetry_enhanced_' + sessionId + '.csv';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast('增强版CSV已导出 (' + positions.length + ' 行)', 'success');
-    } catch (e) {
-      toast('增强版CSV导出失败', 'error');
-    }
-  };
+  const exportEnhancedCSV = id => downloadBlob('enhanced', id, 'telemetry_enhanced_' + id + '.csv', selectedLap);
 
   // Round 6: PDF报告导出 - 使用浏览器print功能
   const exportPDFReport = (sessionId) => {
+    if (selectedLap != null) {
+      const popup = window.open('', '_blank');
+      if (!popup) return toast('请允许打开打印窗口', 'error');
+      popup.opener = null;
+      api.exports.downloadResponse('report',sessionId,selectedLap).then(async response => {
+        if (!response.ok) throw Error();
+        const html = await response.text();
+        popup.document.open(); popup.document.write(html); popup.document.close(); popup.print();
+      }).catch(()=>{popup.close(); toast('无法打印所选圈','error');});
+      return;
+    }
     try {
       const session = sessions.find(s => s.id === sessionId);
       const printWindow = window.open('', '_blank');
@@ -726,7 +694,7 @@ ${worstItems.length > 0 ? `<div class="improve-box"><div class="improve-title">�
   };
 
   const exportReport = (sessionId) => {
-    downloadBlob('report', sessionId, 'report_' + sessionId + '.html');
+    downloadBlob('report', sessionId, 'report_' + sessionId + '.html', selectedLap);
   };
 
   const formatTime = formatSessionTime;
@@ -756,7 +724,7 @@ ${worstItems.length > 0 ? `<div class="improve-box"><div class="improve-title">�
     setSessions,
     vehiclesList,
     setVehiclesList,
-    selectedSession,
+    selectedSession, selectedLap, setSelectedLap, referenceLap, setReferenceLap, referenceId, setReferenceId, labelLap,
     setSelectedSession,
     analysis,
     setAnalysis,

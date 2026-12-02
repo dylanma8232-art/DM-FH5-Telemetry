@@ -16,41 +16,42 @@ const CSV_COLUMNS = [
   ['位置X', (f) => round(f.position?.x, 3)],
   ['位置Y', (f) => round(f.position?.y, 3)],
   ['位置Z', (f) => round(f.position?.z, 3)],
-  ['胎温左前(摄氏度)', (f) => round(f.tireTemp?.frontLeft, 1)],
-  ['胎温右前(摄氏度)', (f) => round(f.tireTemp?.frontRight, 1)],
-  ['胎温左后(摄氏度)', (f) => round(f.tireTemp?.rearLeft, 1)],
-  ['胎温右后(摄氏度)', (f) => round(f.tireTemp?.rearRight, 1)],
+  ['胎温左前(华氏度)', (f) => round(f.tireTemp?.frontLeft, 1)],
+  ['胎温右前(华氏度)', (f) => round(f.tireTemp?.frontRight, 1)],
+  ['胎温左后(华氏度)', (f) => round(f.tireTemp?.rearLeft, 1)],
+  ['胎温右后(华氏度)', (f) => round(f.tireTemp?.rearRight, 1)],
   ['悬挂行程左前(米)', (f) => round(f.suspensionTravelMeters?.frontLeft, 4)],
   ['悬挂行程右前(米)', (f) => round(f.suspensionTravelMeters?.frontRight, 4)],
   ['悬挂行程左后(米)', (f) => round(f.suspensionTravelMeters?.rearLeft, 4)],
   ['悬挂行程右后(米)', (f) => round(f.suspensionTravelMeters?.rearRight, 4)],
   ['纵向加速度', (f) => round(f.acceleration?.z, 3)],
   ['横向加速度', (f) => round(f.acceleration?.x, 3)],
+  ['游戏圈号', f => f.lapNumber ?? f.lapNum ?? ''],
   ['垂直加速度', (f) => round(f.acceleration?.y, 3)],
 ];
 
 function round(value, digits) {
   const num = Number(value);
-  if (!Number.isFinite(num)) return '';
+  if (value == null || !Number.isFinite(num)) return '';
   return digits === 0 ? Math.round(num) : Number(num.toFixed(digits));
 }
 
 function pct(raw) {
   const num = Number(raw);
-  return Number.isFinite(num) ? (num / 255) * 100 : 0;
+  return raw != null && Number.isFinite(num) ? (num / 255) * 100 : undefined;
 }
 
 function steerPct(raw) {
   const num = Number(raw);
-  if (!Number.isFinite(num)) return 0;
+  if (raw == null || !Number.isFinite(num)) return undefined;
   return Math.max(-100, Math.min(100, (num / 127) * 100));
 }
 
 function frameTimeSeconds(frame, index) {
   const base = Number(frame?.timestampMS);
-  if (!Number.isFinite(base) || base <= 0) return index;
+  if (!Number.isFinite(base) || base < 0) return '';
   const first = Number(frame?.__firstTimestampMS);
-  return first ? (base - first) / 1000 : base / 1000;
+  return Number.isFinite(first) ? (base - first) / 1000 : base / 1000;
 }
 
 function csvCell(value) {
@@ -67,6 +68,32 @@ export function buildSessionCsv(session) {
     lines.push(CSV_COLUMNS.map(([, pick]) => csvCell(pick(view, index))).join(','));
   });
   // Excel 直接双击打开时按 UTF-8 with BOM 解码，避免中文表头乱码
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+export function buildEnhancedCsv(session) {
+  const raw = session.data?.length > 0;
+  const samples = raw ? session.data : session.positions || [];
+  const columns = [
+    ['采样来源', () => raw ? '遥测帧' : '轨迹点'], ['游戏圈号', f => f.lapNumber ?? f.lapNum ?? f.lap],
+    ['时间戳(毫秒)', f => f.timestampMS ?? f.timestamp], ['速度(千米/小时)', f => f.speedKmh ?? (raw ? f.speed * 3.6 : f.speed)],
+    ['档位', f => f.controls?.gear ?? f.gear], ['转速', f => f.currentEngineRpm ?? f.rpm],
+    ...['accel','brake','steer'].map((key,i) => [['油门(%)','刹车(%)','转向(%)'][i], f => {
+      const v = f.controls?.[key] ?? f[key];
+      return v == null ? null : (key === 'steer' ? steerPct(v) : pct(v));
+    }]),
+    ...['x','y','z'].map(key => ['位置'+key, f => f.position?.[key] ?? f[key]]),
+    ...['frontLeft','frontRight','rearLeft','rearRight'].flatMap((wheel,i) => {
+      const label = ['左前','右前','左后','右后'][i], short = ['FL','FR','RL','RR'][i];
+      return [[label+'胎温(华氏度)', f => f.tireTemp?.[wheel] ?? f['tireTemp'+short]],
+        [label+'悬挂行程(米)', f => f.suspensionTravelMeters?.[wheel]],
+        [label+'悬挂行程比例', f => f.normalizedSuspensionTravel?.[wheel] ?? f['susp'+short]]];
+    }),
+    ...['x','y','z'].map((k,i) => ['加速度'+k+'(米/秒²)', f => f.acceleration?.[k] ?? f[['gLat','gVert','gLong'][i]]]),
+    ...['isDrifting','isAbsActive','isTcActive'].map((k,i) => [['漂移状态','防抱死状态','牵引控制状态'][i], f => f[k] == null ? null : Number(f[k])])
+  ];
+  const lines = [columns.map(([name]) => name).join(',')];
+  for (const frame of samples) lines.push(columns.map(([,read]) => { const v = read(frame); return csvCell(typeof v === 'number' && !Number.isFinite(v) ? null : v); }).join(','));
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
@@ -114,15 +141,15 @@ export function buildSessionReportHtml(session) {
   const duration = session?.summary?.duration ?? session?.duration ?? 0;
   const laps = session?.laps || {};
   const speeds = frames.map((f) => Number(f?.speedKmh)).filter((n) => Number.isFinite(n) && n > 0);
-  const maxSpeed = speeds.length ? Math.max(...speeds) : 0;
+  const maxSpeed = speeds.length ? speeds.reduce((max, speed) => Math.max(max, speed), 0) : 0;
   const avgSpeed = speeds.length ? speeds.reduce((a, b) => a + b, 0) / speeds.length : 0;
   const startedAt = session?.savedAt || session?.createdAt || '';
 
   const statRows = [
-    ['赛道', trackName],
+    ['赛道', trackName], ['比赛编号', session.id || '--'], ['导出范围', session.exportLap == null ? '整场比赛' : '第 '+(session.exportLap+1)+' 圈'],
     ['车辆', `${vehicleName}（等级 ${carClass} · 性能指数 ${pi} · ${drivetrain}）`],
     ['记录时间', startedAt || '--'],
-    ['比赛时长', formatDuration(duration)],
+    ['比赛时长', formatDuration(duration / 1000)],
     ['最快单圈', formatLapTime(laps.best)],
     ['上一圈', formatLapTime(laps.last)],
     ['完成圈数', laps.count ?? 0],
@@ -161,4 +188,4 @@ export function buildSessionReportHtml(session) {
 </html>`;
 }
 
-export const EXPORT_FORMATS = ['csv', 'json', 'report'];
+export const EXPORT_FORMATS = ['csv', 'enhanced', 'json', 'report'];

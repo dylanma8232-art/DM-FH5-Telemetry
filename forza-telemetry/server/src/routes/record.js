@@ -65,7 +65,7 @@ const DATA_DIR = stateManager.DATA_DIR;
       y: telemetry.position.y || 0,
       z: telemetry.position.z,
       yaw: telemetry.yaw || 0,
-      drivingLine: telemetry.drivingLine || 0,
+      drivingLine: telemetry.drivingLine ?? null,
       speed: telemetry.speedKmh || 0,
       lapTime: telemetry.currentLap || 0,
       racePos: telemetry.racePosition || 0,

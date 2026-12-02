@@ -29,5 +29,10 @@ export function readDiagnosisCache(sessionId, baseDir = DATA_DIR) {
 export function writeDiagnosisCache(sessionId, payload, baseDir = DATA_DIR) {
   const dir = diagnosisDir(baseDir);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(diagnosisCachePath(sessionId, baseDir), JSON.stringify(payload, null, 2), 'utf8');
+  const old = readDiagnosisCache(sessionId, baseDir);
+  const dest = diagnosisCachePath(sessionId, baseDir);
+  const { history = [], ...latest } = old || {};
+  const updated = old ? { ...payload, history: [...history, latest] } : payload;
+  fs.writeFileSync(dest + '.tmp', JSON.stringify(updated), 'utf8');
+  fs.renameSync(dest + '.tmp', dest);
 }

@@ -79,7 +79,7 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                           {analysis.vehicle?.name || `车辆 ${analysis.vehicle?.ordinal || '--'}`} · {analysis.vehicle?.drivetrain || '驱动形式未知'} · {analysis.成绩?.圈数 || '--'} 圈
                         </div>
                       </div>
-                      {raceOverview.score && (
+                      {Number.isFinite(raceOverview.score?.总分) && (
                         <div style={{ textAlign: 'right' }}>
                           <div style={{ color: 'var(--text-secondary)', fontSize: 10 }}>本场驾驶表现</div>
                           <div style={{ color: 'var(--accent)', fontFamily: 'monospace', fontSize: 28, fontWeight: 900 }}>
@@ -253,7 +253,7 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                             </thead>
                             <tbody>
                               {advancedData.lapSectorDetails.map((lapDetail) => {
-                                const isBestLap = lapDetail.sectors.every(s => s.loss === 0) || (analysis?.成绩?.总时长 && Math.abs(lapDetail.totalTime * 1000 - analysis.成绩.总时长) < 100);
+                                const isBestLap = Math.abs(lapDetail.totalTime - analysis?.成绩?.最快圈速) < 0.001;
                                 return (
                                   <tr
                                     key={lapDetail.lap}
@@ -264,7 +264,7 @@ export const SessionChartsPanel = React.memo(function SessionChartsPanel(props) 
                                     }}
                                   >
                                     <td style={{ padding: '8px 8px', color: isBestLap ? '#d29922' : 'inherit' }}>
-                                      第 {lapDetail.lap} 圈 {isBestLap && '🌟'}
+                                      第 {lapDetail.lap + 1} 圈 {isBestLap && '🌟'}
                                     </td>
                                     {lapDetail.sectors.map((s, idx) => {
                                       const isBestSector = s.loss === 0;
