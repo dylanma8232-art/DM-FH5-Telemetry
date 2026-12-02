@@ -66,7 +66,8 @@ export function loadTracksDatabase() {
 export function saveTracksDatabase(data) {
   const metadataPath = path.join(DATA_DIR, 'tracks-metadata.json');
   try {
-    fs.writeFileSync(metadataPath, JSON.stringify(data, null, 2));
+    fs.writeFileSync(metadataPath + '.tmp', JSON.stringify(data, null, 2));
+    fs.renameSync(metadataPath + '.tmp', metadataPath);
     return true;
   } catch (err) {
     console.error(`[saveTracksDatabase] 写入 tracks-metadata.json 失败:`, err.message);
@@ -176,7 +177,8 @@ export function writeTrackDetail(trackId, trackDetail) {
       }
     });
 
-    fs.writeFileSync(brPath, compressed);
+    fs.writeFileSync(brPath + '.tmp', compressed);
+    fs.renameSync(brPath + '.tmp', brPath);
 
     if (fs.existsSync(jsonPath)) {
       try { fs.unlinkSync(jsonPath); } catch {}

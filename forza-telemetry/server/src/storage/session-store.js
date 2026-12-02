@@ -163,6 +163,13 @@ export function writeSummary(sessionId, data, baseDir = DATA_DIR) {
   return writeJsonAsync(summaryPath(sessionId, baseDir), data);
 }
 
+export function writeSummaryByFileNameSync(filename, data, baseDir = DATA_DIR) {
+  const dest = path.join(sessionsDir(baseDir), filename);
+  fs.writeFileSync(dest + '.editing', JSON.stringify(data));
+  fs.renameSync(dest + '.editing', dest);
+  invalidateSummaryCache();
+}
+
 export function writeSummaryByFileName(filename, data, baseDir = DATA_DIR) {
   return writeJsonAsync(path.join(sessionsDir(baseDir), filename), data);
 }

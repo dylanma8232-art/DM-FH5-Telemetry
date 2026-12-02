@@ -15,6 +15,7 @@ const router = express.Router();
 
 // 内存分析结果高效缓存机制
 const analysisCache = new Map();
+export function clearAnalysisCache() { analysisCache.clear(); }
 const MAX_CACHE_SIZE = 100;
 
 function getFromCache(key) {
@@ -71,25 +72,7 @@ router.get('/:sessionId', asyncHandler(async (req, res) => {
   }
 
   let vehicle = session.vehicle || null;
-  let ordinalKey = vehicle?.ordinal || session.carOrdinal;
-
-  if ((!ordinalKey || ordinalKey <= 0) && session.savedAt && stateManager.vehicles) {
-    const sTime = new Date(session.savedAt).getTime();
-    let closestOrd = null;
-    let minDiff = Infinity;
-    Object.entries(stateManager.vehicles).forEach(([ord, vInfo]) => {
-      if (vInfo.lastUsed) {
-        const diff = Math.abs(new Date(vInfo.lastUsed).getTime() - sTime);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closestOrd = ord;
-        }
-      }
-    });
-    if (closestOrd) {
-      ordinalKey = Number(closestOrd);
-    }
-  }
+  const ordinalKey = vehicle?.ordinal || session.carOrdinal || session.data?.find(frame => frame.car?.ordinal > 0)?.car.ordinal;
 
   if (ordinalKey && ordinalKey > 0) {
     const carsDatabase = readCarsDatabase();
@@ -155,7 +138,7 @@ router.get('/:sessionId/telemetry-channels', asyncHandler(async (req, res) => {
     targetLapNum = getBestLapNum(rawData);
   }
 
-  const lapFrames = rawData.filter((d) => (d.lapNumber || d.lapNum || 0) === targetLapNum);
+  const lapFrames = rawData.filter((d) => (d.lapNumber ?? d.lapNum ?? 0) === targetLapNum);
   if (lapFrames.length === 0) {
     return res.json({ lapNum: targetLapNum, channels: [] });
   }
@@ -558,7 +541,7 @@ router.get('/:sessionId/turns', asyncHandler(async (req, res) => {
 
   const rawData = session.data || [];
   const bestLapNum = getBestLapNum(rawData);
-  let currentLapFrames = rawData.filter((d) => (d.lapNumber || d.lapNum || 0) === bestLapNum);
+  let currentLapFrames = rawData.filter((d) => (d.lapNumber ?? d.lapNum ?? 0) === bestLapNum);
   if (currentLapFrames.length === 0) {
     currentLapFrames = rawData;
   }
@@ -584,7 +567,7 @@ router.get('/:sessionId/turns', asyncHandler(async (req, res) => {
       id: hist.id,
       savedAt: hist.savedAt,
       bestLap: hist.laps?.best || 0,
-      frames: hRaw.filter((d) => (d.lapNumber || d.lapNum || 0) === hBestNum)
+      frames: hRaw.filter((d) => (d.lapNumber ?? d.lapNum ?? 0) === hBestNum)
     };
   }).filter((h) => h !== null);
 

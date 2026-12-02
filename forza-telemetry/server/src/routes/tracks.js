@@ -9,7 +9,7 @@ import {
   persistTrackChanges,
   persistTrackTurns
 } from '../services/track-service.js';
-import { readTrackDetail, saveTracksDatabase, deleteTrackDetail, invalidateTrackDetailCache } from '../storage/session-db.js';
+import { loadSession, readTrackDetail, saveTracksDatabase, deleteTrackDetail, invalidateTrackDetailCache } from '../storage/session-db.js';
 import {
   sessionsDirExists,
   listSessionFileNames,
@@ -17,7 +17,7 @@ import {
   listSummaryFileNamesSync,
   readSummaryByFileName,
   readSummaryByFileNameSync,
-  writeSummaryByFileName
+  writeSummaryByFileName, writeSummaryByFileNameSync
 } from '../storage/session-store.js';
 import {
   generateSectors,
@@ -26,7 +26,7 @@ import {
   buildTrackFromTrajectories,
   calculateTurnAttributes
 } from '../track-builder.js';
-import { simplifyRDP } from '../utils/rdp.js';
+import { simplifyRecordedTrajectory } from '../utils/rdp.js';
 import express from 'express';
 
 const router = express.Router();
@@ -468,137 +468,49 @@ router.post('/merge', express.json(), asyncHandler(async (req, res) => {
     return res.status(404).json({ error: 'Track not found' });
   }
 
-  let sourceDetail = readTrackDetail(sourceTrackId);
-  if (!sourceDetail) {
-    sourceDetail = { ...stateManager.tracks[sourceTrackId] };
+  if (sourceTrackId === targetTrackId) return res.status(400).json({ error: '请选择两条不同赛道' });
+  if (stateManager.recordingBusy?.()) return res.status(409).json({ error: '请等待录制和保存结束后合并' });
+  const source = readTrackDetail(sourceTrackId) || stateManager.tracks[sourceTrackId];
+  const target = readTrackDetail(targetTrackId) || stateManager.tracks[targetTrackId];
+  const name = target.name;
+  let merged = target;
+  // 目标先落盘。意外中断后重试时沿用已合并的轨迹，再完成剩余关联。
+  if (!target.mergedSourceIds?.includes(sourceTrackId)) {
+    const trajectories = [...(target.trajectories || [target.points]), ...(source.trajectories || [source.points])];
+    if (trajectories.some(t => !t?.length)) return res.status(400).json({ error: '缺少赛道轨迹' });
+    const simplified = trajectories.map(t => simplifyRecordedTrajectory(t, 0.25));
+    const geometry = buildTrackFromTrajectories(simplified, {
+      oldTurns: target.turns || [], isPaceNoteLocked: target.isPaceNoteLocked, deletedTurns: target.deletedTurns || []
+    });
+    if (!geometry) return res.status(400).json({ error: '合并轨迹不足以生成赛道' });
+    merged = { ...target, points: geometry.centerline, centerline: geometry.centerline, turns: geometry.turns,
+      routeBook: geometry.routeBook, length: geometry.length, isLoop: geometry.isLoop,
+      sectors: generateSectors(geometry.centerline, geometry.turns), trajectories: simplified,
+      trajectoryCount: simplified.length, updatedAt: new Date().toISOString(),
+      referenceGeometry: { ...geometry.geometry, status: 'active', revision: (target.referenceGeometry?.revision || 0) + 1,
+        activatedAt: new Date().toISOString() }, mergedSourceIds: [...(target.mergedSourceIds || []), sourceTrackId] };
+    delete merged.geometryCandidate;
+    writeTrackDetail(targetTrackId, merged);
   }
-
-  let targetDetail = readTrackDetail(targetTrackId);
-  if (!targetDetail) {
-    targetDetail = { ...stateManager.tracks[targetTrackId] };
+  for (const file of sessionsDirExists() ? listSummaryFileNamesSync() : []) {
+    const session = readSummaryByFileNameSync(file);
+    if (session.trackId !== sourceTrackId) continue;
+    writeSummaryByFileNameSync(file, { ...session, trackId: targetTrackId, trackName: name });
+    stateManager.incrementSessionCount(targetTrackId);
+    stateManager.decrementSessionCount(sourceTrackId);
   }
-
-  const sourceTrajectories = sourceDetail.trajectories || [sourceDetail.points || []];
-  const targetTrajectories = targetDetail.trajectories || [targetDetail.points || []];
-  const rawMerged = [...targetTrajectories, ...sourceTrajectories];
-
-  // 1. 优先立即更新内存数据库与列表状态（毫秒级）
-  deleteTrackDetail(sourceTrackId);
+  const index = { ...stateManager.tracks };
+  index[targetTrackId] = { ...index[targetTrackId], length: merged.length, pointCount: merged.points.length,
+    trajectoryCount: merged.trajectoryCount, turnCount: merged.turns.length, updatedAt: merged.updatedAt, isLoop: merged.isLoop };
+  delete index[sourceTrackId];
+  if (!saveTracksDatabase(index)) throw new Error('保存合并索引失败');
+  Object.assign(stateManager.tracks, index);
   delete stateManager.tracks[sourceTrackId];
-
-  targetDetail.trajectories = rawMerged;
-  targetDetail.trajectoryCount = rawMerged.length;
-  targetDetail.updatedAt = new Date().toISOString();
-
-  stateManager.tracks[targetTrackId] = {
-    id: targetTrackId,
-    name: targetDetail.name || '未命名赛道',
-    length: targetDetail.length || 0,
-    pointCount: targetDetail.points ? targetDetail.points.length : 0,
-    turnCount: targetDetail.turns ? targetDetail.turns.length : 0,
-    trajectoryCount: rawMerged.length,
-    isLoop: targetDetail.isLoop || false,
-    createdAt: targetDetail.createdAt || (stateManager.tracks[targetTrackId] ? stateManager.tracks[targetTrackId].createdAt : null) || new Date().toISOString(),
-    updatedAt: targetDetail.updatedAt
-  };
-  saveTracksDatabase(stateManager.tracks);
-
-  // 立即推送 Socket 广播，通知前端更新列表
-  if (stateManager.io) {
-    stateManager.io.emit('trackDeleted', { trackId: sourceTrackId });
-    stateManager.io.emit('trackUpdated', { trackId: targetTrackId, name: stateManager.tracks[targetTrackId].name });
-  }
-
-  // 2. 立即响应客户端，解锁 UI
-  res.json({
-    status: 'ok',
-    targetTrackId: targetTrackId,
-    trajectoryCount: rawMerged.length,
-    trackLength: targetDetail.length || 0,
-    processing: true
-  });
-
-  // 3. 后台异步执行高耗时中心线、弯道路书计算与文件持久化
-  setImmediate(async () => {
-    try {
-      const mergedTrajectories = rawMerged.map((traj) => simplifyRDP(traj, 0.25));
-
-      const trackData = buildTrackFromTrajectories(mergedTrajectories, {
-        oldTurns: targetDetail.turns || [],
-        isPaceNoteLocked: targetDetail.isPaceNoteLocked || false,
-        deletedTurns: targetDetail.deletedTurns || []
-      });
-
-      // 重新从内存中获取 targetDetail，防止用户在异步计算期间修改了赛道名称
-      const currentTargetDetail = readTrackDetail(targetTrackId) || targetDetail;
-      currentTargetDetail.trajectories = mergedTrajectories;
-      currentTargetDetail.trajectoryCount = mergedTrajectories.length;
-      currentTargetDetail.updatedAt = new Date().toISOString();
-
-      if (trackData) {
-        currentTargetDetail.points = trackData.centerline;
-        currentTargetDetail.centerline = trackData.centerline;
-        currentTargetDetail.turns = trackData.turns;
-        currentTargetDetail.length = trackData.length;
-        currentTargetDetail.isLoop = trackData.isLoop || false;
-        currentTargetDetail.sectors = generateSectors(trackData.centerline, trackData.turns);
-        currentTargetDetail.routeBook = trackData.routeBook;
-        currentTargetDetail.referenceGeometry = {
-          ...trackData.geometry,
-          status: 'active',
-          revision: (currentTargetDetail.referenceGeometry?.revision || 0) + 1,
-          activatedAt: new Date().toISOString()
-        };
-        delete currentTargetDetail.geometryCandidate;
-      }
-
-      writeTrackDetail(targetTrackId, currentTargetDetail);
-
-      if (stateManager.tracks[targetTrackId]) {
-        stateManager.tracks[targetTrackId] = {
-          ...stateManager.tracks[targetTrackId],
-          length: currentTargetDetail.length || 0,
-          pointCount: currentTargetDetail.points ? currentTargetDetail.points.length : 0,
-          turnCount: currentTargetDetail.turns ? currentTargetDetail.turns.length : 0,
-          trajectoryCount: mergedTrajectories.length,
-          isLoop: currentTargetDetail.isLoop || false,
-          updatedAt: currentTargetDetail.updatedAt
-        };
-        saveTracksDatabase(stateManager.tracks);
-      }
-
-      // 同步更新关联的 sessions
-      if (sessionsDirExists()) {
-        const sessionFiles = listSummaryFileNamesSync();
-        let updatedCount = 0;
-        const targetName = stateManager.tracks[targetTrackId]?.name || currentTargetDetail.name || '未命名赛道';
-        sessionFiles.forEach((file) => {
-          try {
-            const session = readSummaryByFileNameSync(file);
-            if (session.trackId === sourceTrackId) {
-              session.trackId = targetTrackId;
-              session.trackName = targetName;
-              writeSummaryByFileName(file, session);
-              updatedCount++;
-              stateManager.incrementSessionCount(targetTrackId);
-              stateManager.decrementSessionCount(sourceTrackId);
-            }
-          } catch (e) {
-            // ignore
-          }
-        });
-        if (updatedCount > 0) {
-          console.log(`[后台异步] 已将 ${updatedCount} 个会话的赛道关联从 ${sourceTrackId} 合并至 ${targetTrackId}`);
-        }
-      }
-
-      if (stateManager.io) {
-        stateManager.io.emit('trackUpdated', { trackId: targetTrackId, name: stateManager.tracks[targetTrackId]?.name });
-      }
-    } catch (err) {
-      console.error('[后台异步] 合并赛道后台几何计算失败:', err.message);
-    }
-  });
+  deleteTrackDetail(sourceTrackId);
+  stateManager.setLeaderboardCache(null);
+  stateManager.io?.emit('trackDeleted', { trackId: sourceTrackId });
+  stateManager.io?.emit('trackUpdated', { trackId: targetTrackId, name });
+  res.json({ status: 'ok', targetTrackId, trajectoryCount: merged.trajectoryCount, trackLength: merged.length, processing: false });
 }));
 
 // 合并相邻弯道并重新计算几何属性
@@ -734,46 +646,43 @@ router.post('/import-sessions', express.json(), asyncHandler(async (req, res) =>
   let importedCount = 0;
   const results = [];
 
-  files.forEach((file) => {
+  const skipped = [];
+  for (const file of files) {
     try {
       const session = readSummaryByFileNameSync(file);
-
-      if (session.positions && session.positions.length > 10) {
-        const trackId = 'track_' + Date.now() + '_' + importedCount;
-        const trackName = session.trackName || '未命名赛道_' + importedCount;
-        const trackLength = calculateTrackLength(session.positions);
-
-        stateManager.tracks[trackId] = {
-          id: trackId,
-          name: trackName,
-          points: session.positions,
-          pointCount: session.positions.length,
-          length: trackLength,
-          trajectories: [session.positions],
-          trajectoryCount: 1,
-          centerline: null,
-          turns: null,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          importedFrom: session.id
-        };
-
-        session.trackId = trackId;
-        writeSummaryByFileName(file, session);
-
-        importedCount++;
-        results.push({ sessionId: session.id, trackId, trackName, points: session.positions.length, length: trackLength });
+      if (session.trackId && stateManager.tracks[session.trackId]) {
+        skipped.push({ file, reason: '已关联赛道' });
+        continue;
       }
+      const positions = session.positions?.length ? session.positions : loadSession(session.id, stateManager.tracks)?.positions;
+      if (!positions || positions.length <= 10) {
+        skipped.push({ file, reason: '轨迹点不足' });
+        continue;
+      }
+      const trajectories = [simplifyRecordedTrajectory(positions, 0.25)];
+      const geometry = buildTrackFromTrajectories(trajectories);
+      const points = geometry?.centerline || trajectories[0];
+      const trackName = session.trackName || '未命名赛道';
+      const trackId = 'track_import_' + Buffer.from(file).toString('base64url');
+      const length = geometry?.length ?? calculateTrackLength(points);
+      const now = new Date().toISOString();
+      const entry = { id: trackId, name: trackName, pointCount: points.length, length, trajectoryCount: 1,
+        createdAt: now, updatedAt: now, importedFrom: session.id, turnCount: geometry?.turns?.length || 0, isLoop: !!geometry?.isLoop };
+      writeTrackDetail(trackId, { ...entry, points, centerline: points, turns: geometry?.turns || [], routeBook: geometry?.routeBook, trajectories });
+      if (!saveTracksDatabase({ ...stateManager.tracks, [trackId]: entry })) throw new Error('保存赛道索引失败');
+      stateManager.tracks[trackId] = entry;
+      writeSummaryByFileNameSync(file, { ...session, trackId });
+      stateManager.incrementSessionCount(trackId);
+      importedCount++;
+      results.push({ sessionId: session.id, trackId, trackName, points: points.length, length });
     } catch (e) {
-      console.error(`导入 ${file} 失败:`, e.message);
+      skipped.push({ file, reason: e.message });
     }
-  });
-
-  saveTracksDatabase(stateManager.tracks);
-
+  }
   res.json({
     status: 'ok',
     importedCount,
+    skipped,
     results
   });
 

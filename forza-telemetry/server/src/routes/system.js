@@ -1,9 +1,11 @@
+import { readDirRecursive, restoreDirectory } from '../storage/backup-store.js';
+import { clearAnalysisCache } from './analysis.js';
 import { asyncHandler } from "../utils/asyncHandler.js";import { fileURLToPath } from 'url';
 import { gzip, gunzip } from 'zlib';
 import { promisify } from 'util';
 import { stateManager } from '../services/state-manager.js';
 import { loadJSON } from '../utils/helpers.js';
-import { loadTracksDatabase } from '../storage/session-db.js';
+import { loadTracksDatabase, invalidateTrackDetailCache } from '../storage/session-db.js';
 import { invalidateSummaryCache } from '../storage/session-store.js';
 import { sqliteDb } from '../storage/sqlite-db.js';
 import {
@@ -29,59 +31,6 @@ export const backupRouter = express.Router();
 
 
 const getDataDir = () => stateManager.DATA_DIR;
-
-function readDirRecursive(dir) {
-  const result = {};
-  if (!fs.existsSync(dir)) return result;
-  const items = fs.readdirSync(dir);
-  for (const item of items) {
-    const fullPath = path.join(dir, item);
-    const stat = fs.statSync(fullPath);
-    if (stat.isDirectory()) {
-      result[item] = readDirRecursive(fullPath);
-    } else if (item.endsWith('.json')) {
-      try {
-        result[item] = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-      } catch (e) {
-        result[item] = null;
-      }
-    } else if (item.endsWith('.gz') || item.endsWith('.br') || item.endsWith('.db')) {
-      try {
-        const buffer = fs.readFileSync(fullPath);
-        result[item] = buffer.toString('base64');
-      } catch (e) {
-        result[item] = null;
-      }
-    }
-  }
-  return result;
-}
-
-function writeDirRecursive(dir, data, baseDir = dir) {
-  const resolvedBase = path.resolve(baseDir);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return;
-
-  for (const [key, value] of Object.entries(data)) {
-    if (typeof key !== 'string' || !key || key.includes('/') || key.includes('\\') || key.includes('\0') || key.includes('..')) {
-      throw new Error(`Invalid or suspicious backup key: ${key}`);
-    }
-    const fullPath = path.resolve(dir, key);
-    const relativeToBase = path.relative(resolvedBase, fullPath);
-    if (relativeToBase.startsWith('..') || path.isAbsolute(relativeToBase) || (!fullPath.startsWith(resolvedBase + path.sep) && fullPath !== resolvedBase)) {
-      throw new Error(`Path traversal attempt blocked: ${key}`);
-    }
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      if (key.endsWith('.json')) {
-        fs.writeFileSync(fullPath, JSON.stringify(value, null, 2), 'utf8');
-      } else {
-        writeDirRecursive(fullPath, value, baseDir);
-      }
-    } else if ((key.endsWith('.gz') || key.endsWith('.br') || key.endsWith('.db')) && typeof value === 'string') {
-      fs.writeFileSync(fullPath, Buffer.from(value, 'base64'));
-    }
-  }
-}
 
 function isLocalAddress(ip) {
   if (!ip || typeof ip !== 'string') return false;
@@ -266,36 +215,15 @@ const handleBackupRestore = asyncHandler(async (req, res) => {
   }
 
   const dataDir = getDataDir();
-  const backupDir = dataDir + '_backup_' + Date.now();
-
-  // 1. 刷写 WAL 并安全关闭 SQLite 连接
-  sqliteDb.checkpoint();
-  sqliteDb.close();
-
-  // 2. 将当前 dataDir 内容备份至 backupDir，并安全写入恢复数据
+  if (stateManager.recordingBusy?.()) return res.status(409).json({ error: '请等待录制和保存结束后恢复' });
+  let backupDir;
   try {
-    fs.mkdirSync(backupDir, { recursive: true });
-    writeDirRecursive(backupDir, readDirRecursive(dataDir), backupDir);
-
-    // 3. 清理 dataDir 下已有的旧 SQLite 数据库及日志文件
-    const oldDb = path.join(dataDir, 'telemetry.db');
-    const oldWal = path.join(dataDir, 'telemetry.db-wal');
-    const oldShm = path.join(dataDir, 'telemetry.db-shm');
-    if (fs.existsSync(oldDb)) fs.unlinkSync(oldDb);
-    if (fs.existsSync(oldWal)) fs.unlinkSync(oldWal);
-    if (fs.existsSync(oldShm)) fs.unlinkSync(oldShm);
-
-    // 4. 写入恢复数据
-    writeDirRecursive(dataDir, data.data, dataDir);
+    backupDir = restoreDirectory(dataDir, data.data, sqliteDb);
   } catch (err) {
-    sqliteDb.reopen();
-    return res.status(400).json({ error: err.message || 'Data restore failed' });
+    return res.status(400).json({ error: err.message });
   }
-
-  // 5. 重新建立 SQLite 数据库连接并迁移旧 Session 文件
-  sqliteDb.reopen();
-  sqliteDb.migrateAllOldSessions();
-  // 整目录恢复后摘要解析缓存必须作废，避免读到恢复前的陈旧解析结果
+  invalidateTrackDetailCache();
+  clearAnalysisCache();
   invalidateSummaryCache();
 
   const nextTracks = loadTracksDatabase();
@@ -303,6 +231,7 @@ const handleBackupRestore = asyncHandler(async (req, res) => {
   const nextTunes = loadJSON(dataDir + '/tunes.json');
 
   stateManager.onRestore(nextTracks, nextVehicles, nextTunes);
+  await stateManager.bootstrap();
   res.json({ success: true, message: '数据恢复成功，原数据已备份至 ' + path.basename(backupDir) });
 });
 

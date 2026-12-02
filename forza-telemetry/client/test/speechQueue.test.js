@@ -123,3 +123,22 @@ test('禁用语音时清空队列且不再播报', async () => {
   assert.equal(speechManager.queue.length, 0);
   assert.equal(speechManager.speak('第三句', 2), false);
 });
+
+test('紧急提醒释放未开播的发卡弯，补报前已过弯就跳过', async () => {
+  const fake = setupEnv();
+  const { speechManager } = await loadManager();
+  let discarded = 0;
+  let upcoming = true;
+  const options = { source: 'paceNotes', turns: [{ id: 1 }], onDiscard: () => discarded++, isUpcoming: () => upcoming };
+  speechManager.speak('提醒', 1);
+  speechManager.speak('左发卡', 2, options);
+  speechManager.speak('紧急', 3);
+  assert.equal(discarded, 1);
+  speechManager.speak('左发卡', 2, options);
+  upcoming = false;
+  await new Promise(resolve => setTimeout(resolve, 70));
+  fake.spoken.at(-1).onend();
+  assert.equal(discarded, 2);
+  assert.equal(fake.spoken.some(u => u.text === '左发卡'), false);
+  assert.equal(speechManager.getActiveTurns(), null);
+});

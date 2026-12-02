@@ -31,6 +31,8 @@ const DATA_DIR = stateManager.DATA_DIR;
   let lastAutoPositionSaveTime = 0;
 
   let autoRecordState = 'IDLE'; // IDLE | RECORDING | POST_RACE
+  let activeSaves = 0;
+  stateManager.recordingBusy = () => activeSaves > 0 || isManualRecording || autoRecordState !== 'IDLE';
   let autoRecordStartTimer = null;
   let autoRecordStopTimer = null;
   let autoRecordStartTime = null;
@@ -162,8 +164,10 @@ const DATA_DIR = stateManager.DATA_DIR;
   // 否则会误杀用户随后开始的新赛道模式。
   function applySavedSessionStats(msg, trackId) {
     if (msg.tracksUpdate) {
+      if (!saveTracksDatabase({ ...stateManager.tracks, [msg.tracksUpdate.id]: msg.tracksUpdate })) {
+        throw new Error('比赛详情已保存，赛道索引写入失败');
+      }
       stateManager.tracks[msg.tracksUpdate.id] = msg.tracksUpdate;
-      saveTracksDatabase(stateManager.tracks);
     }
     // 核心修复：通知缓存比赛记录+1
     if (msg.tracksUpdate && msg.tracksUpdate.id) {
@@ -193,6 +197,8 @@ const DATA_DIR = stateManager.DATA_DIR;
     const worker = new Worker(workerPath, {
       workerData: { tempFilePath, positions, sessionDataMeta, DATA_DIR, tracks: stateManager.tracks, trackMode: workerTrackMode }
     });
+    activeSaves++;
+    worker.once('exit', () => { activeSaves--; });
     const cleanupTempFile = () => {
       try {
         if (fs.existsSync(tempFilePath)) fs.unlinkSync(tempFilePath);
@@ -202,8 +208,12 @@ const DATA_DIR = stateManager.DATA_DIR;
     worker.on('message', (msg) => {
       if (msg.status === 'success') {
         console.log(`[${sessionDataMeta.autoRecorded ? '自动录制' : '手动录制'}] 后台保存成功，会话 ID: ${msg.sessionId}`);
-        onSuccess(msg);
-        cleanupTempFile();
+        try {
+          onSuccess(msg);
+          cleanupTempFile();
+        } catch (err) {
+          onFailure({ error: err.message });
+        }
       } else {
         console.error(`[${sessionDataMeta.autoRecorded ? '自动录制' : '手动录制'}] 后台保存失败: ${msg.error}`);
         console.warn(`[${sessionDataMeta.autoRecorded ? '自动录制' : '手动录制'}] 原始录制数据已保留于临时文件以备恢复: ${tempFilePath}`);
@@ -471,7 +481,7 @@ const DATA_DIR = stateManager.DATA_DIR;
   });
 
   router.post('/record/save', express.json(), (req, res) => {
-    const ts = Date.now();
+    const ts = manualRecordTempPath?.match(/_(\d+)\.jsonl$/)?.[1] ?? Date.now();
     const trackName = req.body.trackName || '未命名赛道';
     const trackId = req.body.trackId;
 
@@ -497,6 +507,13 @@ const DATA_DIR = stateManager.DATA_DIR;
 
     const tempFilePath = manualRecordTempPath;
     const positions = [...manualRacePositions];
+    const frameCount = manualRecordDataCount;
+    const restorePendingRecording = () => {
+      if (manualRecordTempPath) return;
+      manualRecordTempPath = tempFilePath;
+      manualRacePositions = positions;
+      manualRecordDataCount = frameCount;
+    };
 
     manualRecordTempPath = null;
     manualRacePositions = [];
@@ -522,9 +539,11 @@ const DATA_DIR = stateManager.DATA_DIR;
         });
       },
       onFailure: (msg) => {
+        restorePendingRecording();
         res.status(500).json({ error: `保存失败: ${msg.error}` });
       },
       onWorkerError: (err) => {
+        restorePendingRecording();
         res.status(500).json({ error: `保存工作线程崩溃: ${err.message}` });
       }
     });

@@ -25,6 +25,7 @@ class SpeechQueueManager {
   }
 
   cancelTurns() {
+    for (const item of this.queue) if (item.options.source === 'paceNotes') item.options.onDiscard?.();
     this.queue = this.queue.filter(item => item.options.source !== 'paceNotes');
     if (this.currentSource === 'paceNotes') {
       this.cancelCurrent();
@@ -67,6 +68,7 @@ class SpeechQueueManager {
 
     // 极高优先级：打断一切、清空队列、立即插播
     if (priority >= SPEECH_PRIORITY_CRITICAL && this.isPlaying) {
+      for (const item of this.queue) item.options.onDiscard?.();
       this.queue = [];
       this.cancelCurrent();
       return this._enqueueOrSpeak(text, priority, options, 50);
@@ -80,7 +82,7 @@ class SpeechQueueManager {
       }
       while (this.queue.length >= QUEUE_MAX_LENGTH) {
         // 丢掉队首最旧的排队句，保证最新信息能进入
-        this.queue.shift();
+        this.queue.shift().options.onDiscard?.();
       }
       this.queue.push({ text, priority, options });
       this.lastSpokenText = text;
@@ -133,13 +135,18 @@ class SpeechQueueManager {
     }
 
     utterance.lang = selectedVoice?.lang || 'zh-CN';
+    this.discardBeforeStart = options.onDiscard;
     utterance.onstart = () => {
+      if (this.currentUtterance !== utterance) return;
+      this.discardBeforeStart = null;
       if (this.currentUtterance === utterance && options.source === 'paceNotes') {
         this.updateActiveTurn(options.turns);
       }
     };
     const cleanUp = () => {
       if (this.currentUtterance !== utterance) return;
+      this.discardBeforeStart?.();
+      this.discardBeforeStart = null;
       this.updateActiveTurn(null);
       this.isPlaying = false;
       this.currentSource = null;
@@ -194,6 +201,11 @@ class SpeechQueueManager {
     const next = this.queue.shift();
     // 直接走 _enqueueOrSpeak：队列接续不是新句子，不应用 1.5 秒防刷拦截
     // （入队时已记录过 lastSpokenText，重走 speak 会被防刷误吞）。
+    if (next.options.isUpcoming && !next.options.isUpcoming()) {
+      next.options.onDiscard?.();
+      this._playNext();
+      return;
+    }
     this._enqueueOrSpeak(next.text, next.priority, next.options, 0);
   }
 
@@ -203,6 +215,8 @@ class SpeechQueueManager {
   cancelCurrent() {
     if (window.speechSynthesis) {
       this.currentUtterance = null;
+      this.discardBeforeStart?.();
+      this.discardBeforeStart = null;
       this.updateActiveTurn(null);
       window.speechSynthesis.cancel();
       this.isPlaying = false;
@@ -226,6 +240,7 @@ class SpeechQueueManager {
   setSpeechEnabled(enabled) {
     this.speechEnabled = enabled;
     if (!enabled) {
+      for (const item of this.queue) item.options.onDiscard?.();
       this.queue = [];
       this.cancelCurrent();
     }

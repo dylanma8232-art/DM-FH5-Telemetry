@@ -211,34 +211,28 @@ export function analyzeSectors(positions, numSectors = 3, bestLapHint = 0) {
   if (!positions || positions.length < 10) return null;
   const laps = new Map();
   for (const p of positions) {
-    const ln = p.lapNum || 0;
+    const ln = p.lapNum ?? p.lapNumber ?? 0;
     if (!laps.has(ln)) laps.set(ln, []);
     laps.get(ln).push(p);
   }
   const lapCandidates = [];
   for (const [ln, lapPos] of laps) {
-    if (lapPos.length < 500) continue;
-    const times = lapPos.map(p => p.lapTime || 0).filter(t => t > 0);
-    if (times.length < 2) continue;
-    const duration = Math.max(...times) - Math.min(...times);
-    if (duration <= 15) continue;
+    if (lapPos.length < 10) continue;
+    const first = lapPos[0], last = lapPos.at(-1);
+    const duration = last.lapTime - first.lapTime || (last.timestampMS - first.timestampMS) / 1000;
+    if (!Number.isFinite(duration) || duration <= 0) continue;
     lapCandidates.push({
       ln,
       lapPos,
       duration
     });
   }
-  let bestLapPositions = positions;
-  if (lapCandidates.length > 0) {
-    if (bestLapHint > 15) {
-      const best = lapCandidates.reduce((min, c) => Math.abs(c.duration - bestLapHint) < Math.abs(min.duration - bestLapHint) ? c : min);
-      bestLapPositions = best.lapPos;
-    } else {
-      const best = lapCandidates.reduce((max, c) => c.duration > max.duration ? c : max);
-      bestLapPositions = best.lapPos;
-    }
-  }
-  const pos = bestLapPositions;
+  if (!lapCandidates.length) return null;
+  const selected = lapCandidates.reduce((best, lap) => {
+    if (bestLapHint > 0) return Math.abs(lap.duration - bestLapHint) < Math.abs(best.duration - bestLapHint) ? lap : best;
+    return lap.duration > best.duration ? lap : best;
+  });
+  const pos = selected.lapPos;
   let totalDist = 0;
   const dists = [0];
   for (let i = 1; i < pos.length; i++) {
@@ -247,32 +241,21 @@ export function analyzeSectors(positions, numSectors = 3, bestLapHint = 0) {
     totalDist += Math.sqrt(dx * dx + dz * dz);
     dists.push(totalDist);
   }
+  if (!(totalDist > 0)) return null;
   const sectorLength = totalDist / numSectors;
   const sectors = [];
   for (let s = 0; s < numSectors; s++) {
     const startDist = s * sectorLength;
     const endDist = (s + 1) * sectorLength;
-    let startIdx = 0,
-      endIdx = pos.length - 1;
-    for (let i = 0; i < dists.length; i++) {
-      if (dists[i] >= startDist) {
-        startIdx = i;
-        break;
-      }
-    }
-    for (let i = dists.length - 1; i >= 0; i--) {
-      if (dists[i] <= endDist) {
-        endIdx = i;
-        break;
-      }
-    }
-    if (startIdx >= endIdx) endIdx = Math.min(startIdx + 1, pos.length - 1);
+    const startIdx = dists.findIndex(d => d >= startDist);
+    const boundary = dists.findIndex(d => d >= endDist);
+    const endIdx = boundary < 0 ? pos.length - 1 : boundary;
     const slice = pos.slice(startIdx, endIdx + 1);
     if (slice.length === 0) continue;
     let startTime = slice[0].lapTime || 0;
     let endTime = slice[slice.length - 1].lapTime || 0;
     let sectorTime = endTime - startTime;
-    if (sectorTime <= 0 && slice[0].timestampMS && slice[slice.length - 1].timestampMS) {
+    if (sectorTime <= 0 && Number.isFinite(slice[0].timestampMS) && Number.isFinite(slice.at(-1).timestampMS)) {
       startTime = slice[0].timestampMS / 1000;
       endTime = slice[slice.length - 1].timestampMS / 1000;
       sectorTime = endTime - startTime;

@@ -150,7 +150,7 @@ router.get('/', asyncHandler(async (req, res) => {
   const carOrdinal = req.query.carOrdinal ? parseInt(req.query.carOrdinal, 10) : null;
   const result = Object.values(stateManager.tunes).filter((t) => {
     if (carOrdinal !== null && carOrdinal !== undefined && !isNaN(carOrdinal)) {
-      return t.carOrdinal === carOrdinal;
+      return String(t.carOrdinal) === String(carOrdinal);
     }
     return true;
   });
@@ -197,8 +197,8 @@ router.get('/compare', asyncHandler(async (req, res) => {
     if (!data) return;
     try {
       if (data.trackId !== trackId) return;
-      const sessionCarOrdinal = data.vehicle ? data.vehicle.ordinal || data.carOrdinal : null;
-      if (sessionCarOrdinal !== carOrdinal) return;
+      const sessionCarOrdinal = data.vehicle?.ordinal ?? data.carOrdinal;
+      if (sessionCarOrdinal == null || String(sessionCarOrdinal) !== normalizedCarA) return;
       if (data.tuneId === tuneIdA) {
         sessionsA.push(data);
       } else if (data.tuneId === tuneIdB) {

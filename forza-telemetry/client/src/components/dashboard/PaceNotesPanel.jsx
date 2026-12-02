@@ -740,9 +740,13 @@ export function PaceNotesPanel({
             const terrain = note.crest === 'jump' ? '飞跳' : note.crest === 'crest' ? '过坡' : '';
             return [getWrcLabel(note), terrain, note.customNote].filter(Boolean).join('，');
           }).join('，接');
-          if (speechManager.speak(text, SPEECH_PRIORITY_TURN, { source: 'paceNotes', turns: group.map(idx => turnNotes[idx]) })) {
-            group.forEach(idx => broadcastedTurnsInLapRef.current.add(idx));
-          }
+          const marked = broadcastedTurnsInLapRef.current;
+          const release = () => group.forEach(idx => marked.delete(idx));
+          group.forEach(idx => marked.add(idx));
+          if (!speechManager.speak(text, SPEECH_PRIORITY_TURN, {
+            source: 'paceNotes', turns: group.map(idx => turnNotes[idx]), onDiscard: release,
+            isUpcoming: () => prevNearestIdxRef.current >= 0 && prevNearestIdxRef.current <= nextTurn.index
+          })) release();
         }
       }
     }

@@ -66,7 +66,7 @@ export function getEnrichedTracks() {
 }
 
 export function writeTrackDetail(id, trackDetail) {
-  _writeTrackDetail(id, trackDetail);
+  if (!_writeTrackDetail(id, trackDetail)) throw new Error('保存赛道详情失败');
   const currentMode = stateManager.getTrackMode();
   if (currentMode && currentMode.trackId === id) {
     currentMode.detail = trackDetail;

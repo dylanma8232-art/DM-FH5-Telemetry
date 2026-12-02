@@ -145,6 +145,7 @@ function readTrackDetail(DATA_DIR, trackId) {
       return JSON.parse(decompressed.toString('utf8'));
     } catch (e) {
       console.error(`[Worker] 读取/解压赛道 ${trackId} 失败:`, e.message);
+      throw e;
     }
   }
   return null;
@@ -165,7 +166,7 @@ async function writeBrotliAsync(filepath, data, quality = 4) {
     return true;
   } catch (err) {
     console.error(`[Worker] 压缩写入 ${filepath} 失败:`, err.message);
-    return false;
+    throw err;
   }
 }
 
@@ -220,7 +221,8 @@ async function main() {
       // 精细简化新轨迹
       const simplifiedNewTraj = simplifyRecordedTrajectory(positions, 0.25);
       const existingTrajectories = trackDetail.trajectories || [trackDetail.points || []];
-      existingTrajectories.push(simplifiedNewTraj);
+      if (trackDetail.lastRecordedSessionId !== sessionId) existingTrajectories.push(simplifiedNewTraj);
+      trackDetail.lastRecordedSessionId = sessionId;
 
       // 对历史轨迹进行简化，最多保留 5 条
       for (let i = 0; i < existingTrajectories.length - 1; i++) {
@@ -284,7 +286,7 @@ async function main() {
 
   if (!resultTracksUpdate) {
     // 普通模式：生成新赛道
-    const newTrackId = 'track_' + Date.now();
+    const newTrackId = 'track_' + sessionId.replace(/^session_/, '');
     finalTrackId = newTrackId;
     const simplifiedTraj = simplifyRecordedTrajectory(positions, 0.25);
 
@@ -343,26 +345,13 @@ async function main() {
   // 恢复丢失的圈速与最快圈计算逻辑
   const validBestLaps = hifiData.filter(d => d.bestLap !== undefined && d.bestLap > 0);
   const validLastLaps = hifiData.filter(d => d.lastLap !== undefined && d.lastLap > 0);
-  const validRaceTimes = hifiData.filter(d => d.currentRaceTime !== undefined && d.currentRaceTime > 0);
-
-  let bestLap = 0;
-  if (validBestLaps.length > 0) {
-    bestLap = validBestLaps[validBestLaps.length - 1].bestLap;
-  } else if (validRaceTimes.length > 0) {
-    bestLap = validRaceTimes[validRaceTimes.length - 1].currentRaceTime;
-  }
-
-  let lastLap = 0;
-  if (validLastLaps.length > 0) {
-    lastLap = validLastLaps[validLastLaps.length - 1].lastLap;
-  } else if (validRaceTimes.length > 0) {
-    lastLap = validRaceTimes[validRaceTimes.length - 1].currentRaceTime;
-  }
+  const bestLap = validBestLaps.at(-1)?.bestLap ?? 0;
+  const lastLap = validLastLaps.at(-1)?.lastLap ?? 0;
 
   // 避免 Math.max(...Array) 在 30 万帧级数据上抛 RangeError（栈参数上限）
   let maxLap = 0;
   for (let i = 0; i < hifiData.length; i++) {
-    const lap = hifiData[i].lapNumber || hifiData[i].lapNum || 0;
+    const lap = hifiData[i].lapNumber ?? hifiData[i].lapNum ?? 0;
     if (lap > maxLap) maxLap = lap;
   }
 
@@ -442,7 +431,7 @@ async function main() {
 
   // 写入 Session 概要文件 (1KB)，时序数据细节通过 SQLite 事务写入以防崩档
   const summaryPath = path.join(sessionsDir, `${sessionId}_summary.json`);
-  await fs.writeFile(summaryPath, JSON.stringify(summaryData, null, 2), 'utf8');
+
 
   try {
     const hifiJsonStr = JSON.stringify(hifiPayload);
@@ -459,6 +448,9 @@ async function main() {
     console.error(`[Worker] SQLite 写入 ${sessionId} 细节失败:`, dbErr.message);
     throw dbErr;
   }
+
+  await fs.writeFile(summaryPath + '.tmp', JSON.stringify(summaryData, null, 2), 'utf8');
+  await fs.rename(summaryPath + '.tmp', summaryPath);
 
   // 清除本地遗存的细节包
   const hifiPath = path.join(sessionsDir, `${sessionId}_detail_hifi.json.br`);

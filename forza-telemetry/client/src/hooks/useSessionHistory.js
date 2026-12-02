@@ -21,6 +21,12 @@ export function useSessionHistory({ onNavigate, navIntent }) {
   const [sessions, setSessions] = useState([]);
   const [vehiclesList, setVehiclesList] = useState({});
   const [selectedSession, setSelectedSession] = useState(null);
+  const requests = useRef({});
+  function beginRequest(key) {
+    const token = Symbol(key);
+    requests.current[key] = token;
+    return () => requests.current[key] === token;
+  }
   const [analysis, setAnalysis] = useState(null);
   const [sessionDetail, setSessionDetail] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -135,9 +141,13 @@ export function useSessionHistory({ onNavigate, navIntent }) {
   const batchDelete = async () => {
     try {
       const ids = Array.from(selectedSessionIds);
-      await Promise.all(ids.map(id => api.sessions.delete(id)));
-      setSessions(prev => prev.filter(s => !selectedSessionIds.has(s.id)));
-      if (selectedSessionIds.has(selectedSession)) {
+      const results = await Promise.allSettled(ids.map(id => api.sessions.delete(id)));
+      const deleted = new Set(ids.filter((_, i) => results[i].status === 'fulfilled'));
+      const failed = new Set(ids.filter(id => !deleted.has(id)));
+      setSessions(prev => prev.filter(s => !deleted.has(s.id)));
+      if (deleted.has(selectedSession)) {
+        requests.current = {};
+        setLoading(false);
         setSelectedSession(null);
         setAnalysis(null);
         setSessionDetail(null);
@@ -149,9 +159,10 @@ export function useSessionHistory({ onNavigate, navIntent }) {
         setAdvancedData(null);
         setTurnsData(null);
       }
-      setSelectedSessionIds(new Set());
-      setBatchMode(false);
-      toast(`已删除 ${ids.length} 条记录`, 'success');
+      setSelectedSessionIds(failed);
+      setBatchMode(failed.size > 0);
+      if (failed.size) toast('部分记录删除失败，已保留选中项', 'error');
+      else toast(`已删除 ${ids.length} 条记录`, 'success');
     } catch (e) {
       toast('批量删除失败', 'error');
     }
@@ -290,6 +301,8 @@ export function useSessionHistory({ onNavigate, navIntent }) {
       await api.sessions.delete(id);
       setSessions(prev => prev.filter(s => s.id !== id));
       if (selectedSession === id) {
+        requests.current = {};
+        setLoading(false);
         setSelectedSession(null);
         setAnalysis(null);
         setSessionDetail(null);
@@ -307,53 +320,51 @@ export function useSessionHistory({ onNavigate, navIntent }) {
 
   // Round 2: 选中session时只加载 analysis + diagnosis（轻量），不加载完整session detail
   const loadAnalysis = async (sessionId) => {
+    requests.current = {};
+    const current = beginRequest('overview');
     setLoading(true);
     try {
       const [analysisData, diagnosisData] = await Promise.all([
-        api.analysis.getOverview(sessionId),
-        api.analysis.getDiagnosis(sessionId)
+        api.analysis.getOverview(sessionId), api.analysis.getDiagnosis(sessionId)
       ]);
+      if (!current()) return;
       setAnalysis(analysisData);
       setDiagnosis(diagnosisData);
-      setSelectedSession(sessionId);
-      
-      // 加载关联的调校方案
-      if (diagnosisData?.tuneId) {
-        try {
-          const tuneData = await api.tunes.get(diagnosisData.tuneId);
-          setSessionTune(tuneData);
-        } catch (err) {
-          setSessionTune(null);
-        }
-      } else {
-        setSessionTune(null);
+      setSessionTune(null);
+      if (selectedSession !== sessionId) {
+        setDetailLoaded(false);
+        setSessionDetail(null);
+        loadedTabsRef.current = new Set(['overview']);
+        setChannelsData(null);
+        setAdvancedData(null);
+        setTurnsData(null);
       }
-
-      // 切换session时重置tab缓存和detail标记
-      setDetailLoaded(false);
-      setSessionDetail(null);
-      loadedTabsRef.current = new Set(['overview']);
-      setChannelsData(null);
-      setAdvancedData(null);
-      setTurnsData(null);
-    } catch (e) {
-      toast('加载分析失败', 'error');
+      setSelectedSession(sessionId);
+      if (diagnosisData?.tuneId) {
+        const tune = await api.tunes.get(diagnosisData.tuneId).catch(() => null);
+        if (current()) setSessionTune(tune);
+      }
+    } catch {
+      if (current()) toast('加载分析失败', 'error');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   };
 
   // Round 2: 延迟加载回放所需的会话通道（地图兜底走线），只取最小字段集
   const loadSessionDetail = async (sessionId) => {
     if (detailLoaded) return;
+    const current = beginRequest('detail');
     try {
       const detailData = await api.sessions.getTelemetryCompact(sessionId, {
         fields: 'positions',
         positionFields: 'x,y,z'
       });
+      if (!current()) return;
       setSessionDetail(detailData);
       setDetailLoaded(true);
     } catch (e) {
+      if (!current()) return;
       toast('加载遥测数据失败', 'error');
     }
   };
@@ -362,14 +373,17 @@ export function useSessionHistory({ onNavigate, navIntent }) {
     if (!selectedSession) return;
     if (!force && channelsData && channelsData.sessionId === selectedSession && startDist === null && endDist === null) return;
     setChannelsLoading(true);
+    const current = beginRequest('channels');
     try {
       const data = await api.analysis.getChannels(selectedSession, 4, startDist, endDist);
+      if (!current()) return;
       if (data) data.sessionId = selectedSession;
       setChannelsData(data);
     } catch (e) {
+      if (!current()) return;
       toast('加载遥测数据失败', 'error');
     } finally {
-      setChannelsLoading(false);
+      if (current()) setChannelsLoading(false);
     }
   };
 
@@ -377,14 +391,17 @@ export function useSessionHistory({ onNavigate, navIntent }) {
     if (!selectedSession) return;
     if (!force && advancedData && advancedData.sessionId === selectedSession && startDist === null && endDist === null) return;
     setAdvancedLoading(true);
+    const current = beginRequest('advanced');
     try {
       const data = await api.analysis.getAdvanced(selectedSession, 10, startDist, endDist);
+      if (!current()) return;
       if (data) data.sessionId = selectedSession;
       setAdvancedData(data);
     } catch (e) {
+      if (!current()) return;
       console.error('加载高级分析失败', e);
     } finally {
-      setAdvancedLoading(false);
+      if (current()) setAdvancedLoading(false);
     }
   };
 
@@ -392,13 +409,16 @@ export function useSessionHistory({ onNavigate, navIntent }) {
     if (!selectedSession) return;
     if (turnsData && turnsData.sessionId === selectedSession) return;
     setTurnsLoading(true);
+    const current = beginRequest('turns');
     try {
       const data = await api.analysis.getTurns(selectedSession);
+      if (!current()) return;
       setTurnsData(data);
     } catch (e) {
+      if (!current()) return;
       toast('加载弯道数据失败', 'error');
     } finally {
-      setTurnsLoading(false);
+      if (current()) setTurnsLoading(false);
     }
   };
 

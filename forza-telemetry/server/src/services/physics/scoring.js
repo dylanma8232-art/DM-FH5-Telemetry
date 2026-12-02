@@ -48,7 +48,8 @@ export function calculateDrivingScore(session) {
   const lapTimes = [];
   let prevLapNum = 0;
   data.forEach(d => {
-    const ln = d.lapNumber || d.lapNum || 0;
+    const ln = d.lapNumber ?? d.lapNum ?? 0;
+    counts.set(ln, (counts.get(ln) ?? 0) + 1);
     if (ln > prevLapNum && prevLapNum > 0 && d.lapTime) {
       lapTimes.push(d.lapTime);
     }
@@ -206,22 +207,22 @@ export function getBestLapNum(data) {
   if (!data || data.length === 0) return 0;
   let minBestLap = Infinity;
   let bestLapNum = null;
+  const counts = new Map();
   for (const d of data) {
     const bl = d.bestLap || 0;
-    const ln = d.lapNumber || d.lapNum || 0;
+    const ln = d.lapNumber ?? d.lapNum ?? 0;
+    counts.set(ln, (counts.get(ln) ?? 0) + 1);
     if (bl > 0 && bl < minBestLap) {
       minBestLap = bl;
       bestLapNum = Math.max(0, ln - 1);
     }
   }
-  if (bestLapNum === null) {
-    const laps = data.map(d => d.lapNumber || d.lapNum || 0).filter(l => l > 0);
-    if (laps.length > 0) {
-      const counts = {};
-      laps.forEach(l => counts[l] = (counts[l] || 0) + 1);
-      bestLapNum = parseInt(Object.keys(counts).reduce((a, b) => counts[a] > counts[b] ? a : b));
-    } else {
-      bestLapNum = 0;
+  if (counts.has(bestLapNum)) return bestLapNum;
+  let mostFrames = 0;
+  for (const [lap, frames] of counts) {
+    if (frames > mostFrames) {
+      bestLapNum = lap;
+      mostFrames = frames;
     }
   }
   return bestLapNum ?? 0;

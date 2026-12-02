@@ -192,7 +192,7 @@ router.get('/trend', asyncHandler(async (req, res) => {
         sectors: isValid ? sectorResult.sectors.map((se) => se.sectorTime) : []
       });
       if (isValid) {
-        allSectorData.push(sectorResult.sectors);
+        allSectorData.push({ sessionId: s.id, sectors: sectorResult.sectors });
       }
     } catch (e) {}
   });
@@ -202,12 +202,12 @@ router.get('/trend', asyncHandler(async (req, res) => {
   let optimalLap = 0;
   const optimalSectors = [];
   if (allSectorData.length > 0) {
-    const numSectors = allSectorData[0].length;
+    const numSectors = allSectorData[0].sectors.length;
     for (let i = 0; i < numSectors; i++) {
       const times = [];
-      allSectorData.forEach((sessionSectors, idx) => {
+      allSectorData.forEach(({ sectors: sessionSectors, sessionId }) => {
         const st = sessionSectors[i]?.sectorTime;
-        if (st && st > 0) times.push({ st, sessionId: sessions[idx]?.sessionId });
+        if (st && st > 0) times.push({ st, sessionId });
       });
       if (times.length === 0) continue;
       times.sort((a, b) => a.st - b.st);

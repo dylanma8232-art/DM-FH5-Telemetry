@@ -49,19 +49,23 @@ class StateManager {
   }
   getLeaderboardCacheTime() { return this.leaderboardCacheTime || 0; }
   onRestore(nextTracks, nextVehicles, nextTunes) {
+    this.setTrackMode(null);
+    this.setLeaderboardCache(null);
     replaceObjectContents(this.tracks, nextTracks);
     replaceObjectContents(this.vehicles, nextVehicles);
     replaceObjectContents(this.tunes, nextTunes);
   }
 
   async bootstrap() {
-    const vehicles = await readJsonAsync(path.join(DATA_DIR, 'vehicles.json'), {});
-    const tunes = await readJsonAsync(path.join(DATA_DIR, 'tunes.json'), {});
+    replaceObjectContents(this.sessionCounts, {});
+    replaceObjectContents(this.lastUsedMap, {});
+    const vehicles = await readJsonAsync(path.join(this.DATA_DIR, 'vehicles.json'), {});
+    const tunes = await readJsonAsync(path.join(this.DATA_DIR, 'tunes.json'), {});
     replaceObjectContents(this.vehicles, vehicles);
     replaceObjectContents(this.tunes, tunes);
     
     // 一次性扫描并缓存所有 Session 数据
-    const sessionsDir = path.join(DATA_DIR, 'sessions');
+    const sessionsDir = path.join(this.DATA_DIR, 'sessions');
     if (existsSync(sessionsDir)) {
       try {
         const files = await fs.readdir(sessionsDir);
