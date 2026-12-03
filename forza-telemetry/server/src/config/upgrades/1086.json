@@ -7,20 +7,24 @@
   "stockSpecs": {
     "powerHp": 300,
     "torqueNm": 431,
+    "frontWeightRatio": 0.62,
+    "enginePosition": "front",
     "massKg": 1468,
     "topSpeedKph": 250,
     "rearTireWidthMm": 235
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
-    "differential": {
-      "allowedOptions": ["race"]
-    },
     "track_width_front": {
       "availability": "source_explicit"
     },
     "track_width_rear": {
       "availability": "source_explicit"
+    },
+    "differential": {
+      "allowedOptions": [
+        "race"
+      ]
     }
   },
   "stockAspiration": "t",

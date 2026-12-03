@@ -60,9 +60,21 @@ const trackWidthIndex = column('Track Width');
 if (ordinalIndex < 0 || engineIndex < 0) throw new Error('未找到 FH5 表格所需列');
 
 const profiles = {};
+const cars = JSON.parse(fs.readFileSync(path.join(path.dirname(engineCatalogPath), 'cars-database.json'), 'utf8'));
+const normalizeName = name => name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
+const byName = new Map();
+for (const [id, name] of Object.entries(cars)) {
+  const key = normalizeName(name);
+  byName.set(key, byName.has(key) ? null : id);
+}
+const skipped = [];
 for (const row of rows) {
-  const ordinal = String(row[ordinalIndex] || '').trim();
-  if (!ordinal || !/^\d+$/.test(ordinal)) continue;
+  const sheetId = String(row[ordinalIndex] || '').trim();
+  if (!/^[0-9]+$/.test(sheetId)) continue;
+  const key = normalizeName(row[nameIndex]);
+  const ordinal = cars[sheetId] && normalizeName(cars[sheetId]) === key ? sheetId : byName.get(key);
+  if (!ordinal) { skipped.push(row[nameIndex]); continue; }
+  if (profiles[ordinal]) throw new Error('Duplicate matched vehicle: ' + ordinal);
   const slots = [];
   const stockHp = Number(row[hpIndex]) || 0;
   const stockTorque = Number(row[torqueIndex]) || 0;
@@ -156,6 +168,8 @@ for (const row of rows) {
     stockSpecs: {
       powerHp: stockHp || undefined,
       torqueNm: stockTorque ? Math.round(stockTorque * 1.35582) : undefined,
+      frontWeightRatio: Number(row[column('%')]) > 0 && Number(row[column('%')]) < 100 ? Number(row[column('%')]) / 100 : undefined,
+      enginePosition: ({ F: 'front', M: 'mid', R: 'rear' })[row[column('Eng')]],
       massKg: stockWeightLbs ? Math.round(stockWeightLbs * 0.453592) : undefined,
       topSpeedKph: Number(row[topSpeedIndex]) ? Math.round(Number(row[topSpeedIndex]) * 1.60934) : undefined,
       frontTireWidthMm: Number.parseInt(row[frontTireIndex], 10) || undefined,
@@ -177,7 +191,7 @@ if (!fs.existsSync(outputDir)) {
   fs.mkdirSync(outputDir, { recursive: true });
 }
 
-const metadata = {
+const metadata = fs.existsSync(metadataPath) ? JSON.parse(fs.readFileSync(metadataPath, 'utf8')) : {
   schemaVersion: 1,
   game: 'Forza Horizon 5',
   updatedAt: new Date().toISOString(),
@@ -191,8 +205,18 @@ for (const [ordinal, profile] of Object.entries(profiles)) {
     baseDriveType: profile.baseDriveType
   };
   const shardedPath = path.join(outputDir, `${ordinal}.json`);
+  if (fs.existsSync(shardedPath)) {
+    const previous = JSON.parse(fs.readFileSync(shardedPath, 'utf8'));
+    if (normalizeName(previous.name) === normalizeName(profile.name)) {
+      profile.commonSlotOverrides = { ...profile.commonSlotOverrides, ...previous.commonSlotOverrides };
+      profile.tuneParameters = previous.tuneParameters || [];
+      profile.source = previous.source || profile.source;
+    }
+  }
   fs.writeFileSync(shardedPath, JSON.stringify(profile, null, 2) + '\n');
 }
 
 fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2) + '\n');
 console.log(`已导入并分片保存 ${Object.keys(profiles).length} 辆车辆的已公开改装选项。`);
+
+if (skipped.length) console.warn('Unmatched source rows:', skipped.join(' / '));

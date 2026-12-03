@@ -1,3 +1,6 @@
+import { PersonalBaselines } from './tune/PersonalBaselines'
+import { api } from '../../services/api'
+import { gameTarget } from '../../utils/gameTuneParameters'
 import React, { useEffect, useState, useMemo } from 'react'
 import { EmptyState } from '../shared/EmptyState'
 import { useTuneManager } from '../../hooks/useTuneManager'
@@ -56,7 +59,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     aiUpgradeLoading,
     aiUpgradeReason,
     buildMode,
-    handleAiUpgrade,
+    handleAiUpgrade, handleAutoUpgrade, autoUpgradeLoading,
     selectVehicleForDraft,
     aiRaceType,
     setAiRaceType,
@@ -197,13 +200,17 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     return result;
   };
 
-  const handleGenerateFixPreview = (tune, suggestedChanges, title = '对症参数修正') => {
+  const handleGenerateFixPreview = async (tune, suggestedChanges, title = '对症参数修正') => {
     if (!suggestedChanges || Object.keys(suggestedChanges).length === 0) {
       setUnlockToast('⚠️ 该诊断方案暂无建议的物理参数修改');
       return;
     }
     const items = [];
     const updatedTune = JSON.parse(JSON.stringify(tune));
+    let shop;
+    try {
+      shop = await api.vehicles.getUpgrades(tune.vehicleId, {selections: JSON.stringify(tune.parts || {}), driveType: tune.driveType || '', ...(tune.tuningCapabilities ? {capabilities: JSON.stringify(tune.tuningCapabilities)} : {})});
+    } catch (error) { setUnlockToast(error.message); return; }
 
     for (const [category, params] of Object.entries(suggestedChanges)) {
       if (!updatedTune[category]) updatedTune[category] = {};
@@ -211,7 +218,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
         const curVal = updatedTune[category][key];
         if (curVal == null || curVal === '' || !Number.isFinite(Number(curVal)) || !Number.isFinite(Number(value))) continue;
         const oldValNum = Number(curVal);
-        const newValNum = Number((oldValNum + Number(value)).toFixed(2));
+        const newValNum = gameTarget(shop.tuneParameters, [category,key].join('.'), curVal, Number(value));
+        if (newValNum === null || newValNum === oldValNum) continue;
         updatedTune[category][key] = newValNum;
 
         items.push({
@@ -220,7 +228,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
           label: PARAM_NAMES_ZH[key] || key,
           oldVal: curVal !== undefined ? curVal : '未设置',
           newVal: newValNum,
-          delta: value,
+          delta: Number((newValNum-oldValNum).toFixed(8)),
           reason: value > 0 ? '增加刚度/硬度/限制' : '降低硬度/释放抓地'
         });
       }
@@ -243,7 +251,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
   const handleConfirmSaveFixPreview = async () => {
     if (!previewFixData) return;
     try {
-      const res = await saveTune(previewFixData.tune);
+      const res = await saveTune({...previewFixData.tune,id:null,tuneId:null,name:previewFixData.tune.name+' · 诊断试车副本'});
       if (!res?.tune) return;
       const savedTune = res.tune;
       setUnlockToast(`✅ 参数修正已成功写入并保存至数据库！（修改了 ${previewFixData.items.length} 项物理参数）`);
@@ -951,12 +959,12 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
             <div style={{ padding: '16px 20px 0 20px', flexShrink: 0, background: 'rgba(21, 26, 34, 0.2)' }}>
               <div style={{ display: 'flex', gap: 12 }}>
                 {[
-                  { step: 1, label: editingTune ? '1. 车辆构型与改装 (允许修改)' : '1. 选择车辆与改装构建' },
-                  { step: 2, label: '2. 专注参数调校 Workspace' },
-                  { step: 3, label: '3. 方案命名与保存' }
+                  { step: 1, label: editingTune ? '核对车辆与配件' : '选车与配件' },
+                  { step: 2, label: '核对游戏参数' },
+                  { step: 3, label: '保存试车方案' }
                 ].map((item) => {
                   return (
-                    <div
+                    <button type="button" disabled={item.step > 1 && (!formData.vehicleId || !upgradeShop)} aria-current={wizardStep === item.step ? 'step' : undefined}
                       key={item.step}
                       onClick={() => setWizardStep(item.step)}
                       style={{
@@ -991,7 +999,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                         {wizardStep > item.step ? '✓' : item.step}
                       </span>
                       {item.label}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -1143,7 +1151,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                       <span style={{ color: '#3fb950' }}>⚡</span> 设定赛事用途与调教偏好
                     </div>
                     <div style={{ color: 'var(--text-muted)', fontSize: 11, marginBottom: 16 }}>
-                      按赛事和可调项目生成试车起步参数。车型专属范围和最终 PI 请以游戏内显示为准。
+                      选好车型和赛事，勾选游戏内可调的项目，即可在本地计算起步参数，无需配置 AI。车型专属范围和最终 PI 请以游戏内显示为准。
                     </div>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 16 }}>
@@ -1197,8 +1205,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                         </select>
                       </div>
                       <div>
-                        <label style={labelStyle}>智能改装目标 PI</label>
-                        <select aria-label="智能改装目标 PI" value={targetPi} onChange={e => setTargetPi(Number(e.target.value))} style={inputStyle} disabled={aiUpgradeLoading}>
+                        <label style={labelStyle}>改装目标 PI</label>
+                        <select aria-label="改装目标 PI" value={targetPi} onChange={e => setTargetPi(Number(e.target.value))} style={inputStyle} disabled={aiUpgradeLoading}>
                           {[500, 600, 700, 800, 900, 998, 999].map(pi => <option key={pi} value={pi}>{pi}</option>)}
                         </select>
                       </div>
@@ -1210,6 +1218,9 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                   </div>
                 </div>
 
+                <PersonalBaselines key={formData.vehicleId} vehicleId={formData.vehicleId} tracks={tracks} targetPi={targetPi} onUse={snapshot=>{
+                  startEdit({...snapshot,id:null,name:snapshot.name+' · 试车副本'}); setWizardStep(2);
+                }} />
                 {/* 3. 哪些部件支持调校？（可调硬件清单） */}
                 <div style={{ padding: 20, background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border)', borderRadius: 8 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -1234,7 +1245,9 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                     </div>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginTop: 12 }}>
+                  <label>游戏构型名称 <input key={formData.vehicleId} defaultValue={caps.buildLabel || ''} maxLength={100} placeholder="例如：公路胎／拉力悬挂" onBlur={e=>{const buildLabel=e.target.value.trim();if(buildLabel !== (caps.buildLabel || '')) updateTuningCapabilities({buildLabel})}} /></label>
+                  <small>手动勾选配件时按此名称保存实测范围。换件后请填写新名称。</small>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 145px),1fr))', gap: 10, marginTop: 12 }}>
                     {[
                       { key: 'alignment', label: '轮胎定位', icon: '📐', onVal: true, offVal: false },
                       { key: 'springs', label: '弹簧与避震', icon: '🔩', onVal: 'race', offVal: 'none' },
@@ -1401,7 +1414,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                                       <span>{collapsedSections.has('differential') ? '▶ ' : '▼ '}差速器</span>
                                     </div>
                                     <div style={{
-                                      maxHeight: collapsedSections.has('differential') ? '0px' : '500px',
+                                      maxHeight: collapsedSections.has('differential') ? '0px' : 'none',
                                       overflow: 'hidden',
                                       opacity: collapsedSections.has('differential') ? 0 : 1,
                                       transition: 'max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease-in-out',
@@ -1467,41 +1480,23 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                               }
 
                               if (section.kind === 'gearing') {
-                                const currentGearCount = Number(formData.drivetrain?.gearCount || formData.tuningCapabilities?.gearCount || 6);
+                                const currentGearCount = upgradeShop?.tuneParameters?.filter(p => /^gear_[0-9]+$/.test(p.id)).length || 0;
                                 return (
                                   <div key="gearing" className="form-section" style={formSectionStyle}>
                                     <div style={{ ...formSectionTitleStyle, cursor: 'pointer', userSelect: 'none', margin: 0, paddingBottom: collapsedSections.has('gearing') ? 0 : 8 }} onClick={() => toggleSection('gearing')}>
                                       <span>{collapsedSections.has('gearing') ? '▶ ' : '▼ '}传动比</span>
                                     </div>
                                     <div style={{
-                                      maxHeight: collapsedSections.has('gearing') ? '0px' : '600px',
+                                      maxHeight: collapsedSections.has('gearing') ? '0px' : 'none',
                                       overflow: 'hidden',
                                       opacity: collapsedSections.has('gearing') ? 0 : 1,
                                       transition: 'max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease-in-out',
                                       marginTop: collapsedSections.has('gearing') ? 0 : 8
                                     }}>
-                                      {/* 档位数控制 */}
-                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, padding: '8px 12px', background: 'rgba(255, 255, 255, 0.02)', borderRadius: 6, border: '1px solid rgba(255,255,255,0.05)' }}>
-                                        <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>⚙️ 变速箱档位数</span>
-                                        <select
-                                          value={currentGearCount}
-                                          onChange={e => {
-                                            const newCount = Number(e.target.value);
-                                            updateFormField('drivetrain', 'gearCount', newCount);
-                                            updateTuningCapabilities({ gearCount: newCount });
-                                          }}
-                                          style={{ ...inputStyle, width: 'auto', padding: '3px 8px', fontSize: 11 }}
-                                        >
-                                          {[4, 5, 6, 7, 8, 9, 10].map(cnt => (
-                                            <option key={cnt} value={cnt}>{cnt} 档变速箱</option>
-                                          ))}
-                                        </select>
-                                      </div>
-
                                       <div style={formGridStyle}>
                                         <NumberInput label="终传比" value={formData.drivetrain.finalDrive} onChange={v => updateFormField('drivetrain', 'finalDrive', v)} min={tuneConstraints['drivetrain.finalDrive']?.min ?? 1} max={tuneConstraints['drivetrain.finalDrive']?.max ?? 6} step={tuneConstraints['drivetrain.finalDrive']?.step ?? 0.01} locked={tuneConstraints['drivetrain.finalDrive']?.locked} {...ni('drivetrain', 'finalDrive')} />
                                       </div>
-                                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, marginTop: 8 }}>
+                                      <div style={{ display: 'grid', gridTemplateColumns: formGridStyle.gridTemplateColumns, gap: 10, marginTop: 8 }}>
                                         {Array.from({ length: currentGearCount }, (_, i) => i + 1).map(gear => (
                                           <NumberInput key={gear} label={`${gear}档齿比`} value={formData.drivetrain[`gear${gear}`]} onChange={v => updateFormField('drivetrain', `gear${gear}`, v)} min={tuneConstraints[`drivetrain.gear${gear}`]?.min ?? 0.5} max={tuneConstraints[`drivetrain.gear${gear}`]?.max ?? 6} step={tuneConstraints[`drivetrain.gear${gear}`]?.step ?? 0.01} locked={tuneConstraints[`drivetrain.gear${gear}`]?.locked} {...ni('drivetrain', `gear${gear}`)} />
                                         ))}
@@ -1522,13 +1517,13 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                                     )}
                                   </div>
                                   <div style={{
-                                    maxHeight: collapsedSections.has(section.sectionKey || section.category) ? '0px' : '600px',
+                                    maxHeight: collapsedSections.has(section.sectionKey || section.category) ? '0px' : 'none',
                                     overflow: 'hidden',
                                     opacity: collapsedSections.has(section.sectionKey || section.category) ? 0 : 1,
                                     transition: 'max-height 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease-in-out',
                                     marginTop: collapsedSections.has(section.sectionKey || section.category) ? 0 : 8
                                   }}>
-                                    <div className="form-grid">
+                                    <div style={formGridStyle}>
                                       {section.fields.map(f => (
                                         <NumberInput
                                           key={f.id}
@@ -1623,25 +1618,27 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
             </div> {/* 闭合滚动 Body 内容区 */}
 
             {/* B03：AI 改装理由（仅在本次 AI 求解成功后展示，不占用常驻空间） */}
-            {buildMode === 'ai' && wizardStep === 2 && (
+            {['local','ai'].includes(buildMode) && wizardStep === 2 && (
               <div style={{
                 margin: '0 20px 8px', padding: '8px 12px', borderRadius: 6,
                 background: 'rgba(88,166,255,0.08)', border: '1px solid rgba(88,166,255,0.3)',
                 fontSize: 10, color: '#c9d1d9', lineHeight: 1.6
               }}>
-                <span style={{ color: '#58a6ff', fontWeight: 700, marginRight: 6 }}>建议配件</span>
+                <span style={{ color: '#58a6ff', fontWeight: 700, marginRight: 6 }}>本套配件</span>
+                <span>目标 {targetPi} PI · 预测 {upgradeShop?.prediction?.totalPi} · 预测上界 {upgradeShop?.prediction?.maxPi}。 </span>
                 {upgradeShop?.slots?.flatMap(slot => {
                   const selected = formData.parts?.[slot.id]?.optionId;
                   const option = slot.options.find(item => item.id === selected);
-                  return option && selected !== 'stock' ? [slot.label + ' · ' + option.label] : [];
+                  const evidence = option?.piConfidence === 'exact_observed' ? '单件 PI 有实测' : ['exact_calibrated','calibrated_model'].includes(option?.piConfidence) ? 'PI 经模型校准' : '需在游戏核对';
+                  return option && selected !== 'stock' ? [slot.label + ' · ' + option.label + '（' + evidence + '）'] : [];
                 }).join('、') || '原厂构型'}
-                {aiUpgradeReason && <div>{aiUpgradeReason}</div>}
+                {buildMode === 'ai' && aiUpgradeReason && <div>{aiUpgradeReason}</div>}
               </div>
             )}
 
             {/* 固定 Footer */}
             <div style={{
-              height: 52,
+              minHeight: 52, flexWrap: 'wrap', gap: 8,
               flexShrink: 0,
               borderTop: '1px solid rgba(255, 255, 255, 0.08)',
               display: 'flex',
@@ -1659,9 +1656,10 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
               </div>
 
               {/* 右侧：操作按钮 */}
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {wizardStep === 1 && (
                   <>
+                    <button type="button" disabled={!upgradeShop || autoUpgradeLoading || aiUpgradeLoading} style={btnPrimaryStyle} onClick={async()=>{if(await handleAutoUpgrade()) setWizardStep(2)}}>{autoUpgradeLoading ? '正在选配件…' : '本地选件并调校'}</button>
                     <button
                       type="button"
                       onClick={async () => {
@@ -1673,7 +1671,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                           setUnlockToast('⚠️ AI 改装失败：' + result.error);
                         }
                       }}
-                      disabled={!formData.vehicleId || !upgradeShop || aiUpgradeLoading}
+                      disabled={!formData.vehicleId || !upgradeShop || aiUpgradeLoading || autoUpgradeLoading}
                       style={{ ...btnSmallStyle, padding: '6px 14px', fontSize: 11, fontWeight: 700 }}
                       title="按车型配件证据筛选候选，并校验组合依赖和预测 PI 上界"
                     >
@@ -1686,11 +1684,11 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                           setWizardStep(2);
                         }
                       }}
-                      disabled={!formData.vehicleId || !upgradeShop}
+                      disabled={!formData.vehicleId || !upgradeShop || autoUpgradeLoading || aiUpgradeLoading}
                       title="按车型资料和已确认可调项估算，请以游戏内范围和试跑反馈为准"
                       style={{ ...btnPrimaryStyle, padding: '6px 20px', fontSize: 11, fontWeight: 700 }}
                     >
-                      {(!upgradeShop && formData.vehicleId) ? '加载物理资料中...' : '⚡ 生成起步参数并进入调校 →'}
+                      {(!upgradeShop && formData.vehicleId) ? '加载车型资料中…' : '按已有配件生成起步参数'}
                     </button>
                   </>
                 )}
@@ -1931,6 +1929,6 @@ const formSectionTitleStyle = {
 
 const formGridStyle = {
   display: 'grid',
-  gridTemplateColumns: '1fr 1fr',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))',
   gap: 10
 }

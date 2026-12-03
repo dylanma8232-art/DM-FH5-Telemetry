@@ -1,12 +1,14 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2009 Pagani Zonda Cinque Roadster 'Oreo Edition'",
-  "basePi": 900,
+  "name": "2009 Pagani Zonda Cinque Roadster",
+  "basePi": 896,
   "baseDriveType": "rwd",
   "stockSpecs": {
     "powerHp": 678,
     "torqueNm": 780,
+    "frontWeightRatio": 0.47,
+    "enginePosition": "mid",
     "massKg": 1296,
     "topSpeedKph": 329,
     "rearTireWidthMm": 335
@@ -28,7 +30,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.080Z"
+      "importedAt": "2026-12-03T03:02:07.558Z"
     }
   ],
   "slots": [

@@ -1,3 +1,6 @@
+import { planLocalBuild } from '../services/workshop-build.js';
+import { applyGameRanges, validGameRange, rangeScope } from '../services/workshop-ranges.js';
+import { sqliteDb } from '../storage/sqlite-db.js';
 import { getAiUpgradeCandidates, checkAiUpgradePlan } from '../services/ai-upgrade-plan.js';
 import { asyncHandler } from "../utils/asyncHandler.js";import { stateManager } from '../services/state-manager.js';
 import { saveJSON, loadJSON } from '../utils/helpers.js';
@@ -104,7 +107,7 @@ router.get('/:id/upgrades', (req, res) => {
   resolved.baseDriveType = stockDrivetrain;
   resolved.basePi = basePi;
   const capabilityResult = (capabilities && typeof capabilities === 'object')
-    ? resolveTuningCapabilities(profile, capabilities, { driveType })
+    ? resolveTuningCapabilities(profile, capabilities, { driveType, parts: selections })
     : null;
 
   // 能力清单模式中，玩家勾选的项目是唯一权限来源。不能和常规改装
@@ -116,18 +119,36 @@ router.get('/:id/upgrades', (req, res) => {
   res.json({
     vehicleId,
     ...resolved,
-    tuneParameters,
+    tuneParameters: applyGameRanges(tuneParameters, rangeScope(vehicleId, resolved.effectiveSelections, capabilityResult?.capabilities, capabilityResult?.capabilities.driveType || resolved.effectiveDriveType || driveType)),
     ...(capabilityResult ? { tuningCapabilities: capabilityResult.capabilities } : {})
   });
 });
 
 // 使用与改装卡片完全相同的公式模型求解，避免客户端按静态 PI 自行相加。
+router.put('/:id/upgrades/range', express.json(), (req,res) => {
+  const { parts = {}, capabilities, parameter, range, driveType } = req.body || {};
+  if (!validGameRange(range)) return res.status(422).json({error:'请填写游戏显示的最小值、最大值和步进；两端应相差整数个步进。'});
+  const profile = loadSingleUpgradeProfile(req.params.id);
+  const resolved = resolveUpgradeProfile(profile, parts, { driveType });
+  const cap = capabilities ? resolveTuningCapabilities(profile, capabilities, {driveType,parts}) : null;
+  if (cap && !cap.capabilities.buildLabel) return res.status(422).json({error:'请先在可调硬件清单填写游戏构型名称，换件后使用新名称。'});
+  if (!(cap?.tuneParameters || resolved.tuneParameters).some(p => p.id === parameter)) return res.status(422).json({error:'该构型尚未解锁此项目。'});
+  const scope = rangeScope(req.params.id, resolved.effectiveSelections, cap?.capabilities, cap?.capabilities.driveType || resolved.effectiveDriveType || driveType);
+  sqliteDb.writeGameRange(scope,parameter,range);
+  res.json({parameter,range,rangeConfidence:'player_confirmed'});
+});
+
 router.post('/:id/upgrades/solve', express.json(), (req, res) => {
   const vehicleId = String(req.params.id);
   const profile = loadSingleUpgradeProfile(vehicleId);
   if (!profile) return res.status(404).json({ error: '该车辆缺少改装资料，暂不能自动生成公式方案。' });
   const body = req.body || {};
   const driveType = ['fwd', 'rwd', 'awd'].includes(body.driveType) ? body.driveType : profile.baseDriveType;
+  if (body.confirmedOnly) {
+    if (![500,600,700,800,900,998,999].includes(Number(body.targetPi))) return res.status(422).json({error:'请选择有效目标等级。'});
+    try { return res.json({vehicleId, ...planLocalBuild(profile, body.parts, Number(body.targetPi), body.raceType)}); }
+    catch (error) { return res.status(422).json({error:error.message}); }
+  }
   const result = solveFormulaBuild(profile, body.parts || {}, {
     targetPi: body.targetPi,
     raceType: body.raceType || 'road',

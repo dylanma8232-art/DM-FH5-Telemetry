@@ -1,3 +1,4 @@
+import { personalBaselines, tuneVersion } from '../services/workshop-history.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { stateManager } from '../services/state-manager.js';
 import { randomUUID } from 'node:crypto';
@@ -90,7 +91,7 @@ router.post('/:tuneId/ai-diagnosis', express.json(), asyncHandler(async (req, re
       if (car != null && vehicleId != null && String(car) !== String(vehicleId)) return res.status(422).json({error:'比赛车辆与调校车辆不同'});
       const rawData = selectReviewFrames(session.data || [],req.body.reviewScope || {});
       if (req.body.reviewScope?.lapNum != null && !rawData.length) return res.status(422).json({error:'所选圈或区间没有遥测样本'});
-      const physicsAnalysis = generateTelemetryTuningRecommendations(rawData);
+      const physicsAnalysis = generateTelemetryTuningRecommendations(rawData, {driveType:session.vehicle?.drivetrain || session.tuneSnapshot?.driveType, gearCount:Number(session.tuneSnapshot?.tuningCapabilities?.gearCount || session.tuneSnapshot?.drivetrain?.gearCount)});
       const bestLapVal = session.bestLapTime || session.laps?.best;
       sessionTelemetryMetrics = {
         track: session.trackName || session.track || '未知赛道',
@@ -171,6 +172,13 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 // 调校对比
+router.get('/personal-baselines', asyncHandler(async (req,res) => {
+  const {vehicleId,trackId,targetPi} = req.query;
+  if (!vehicleId || !trackId || !Number.isInteger(Number(targetPi)) || Number(targetPi)<100 || Number(targetPi)>999) return res.status(400).json({error:'请选择车辆、赛道和目标 PI。'});
+  const entries = await readSummaries(await listSummaryFileNames());
+  res.json({baselines:personalBaselines(entries.map(entry=>entry.data),String(vehicleId),String(trackId),Number(targetPi))});
+}));
+
 router.get('/compare', asyncHandler(async (req, res) => {
 
   const { tuneIdA, tuneIdB, trackId } = req.query;
@@ -205,6 +213,7 @@ router.get('/compare', asyncHandler(async (req, res) => {
       if (data.trackId !== trackId) return;
       const sessionCarOrdinal = data.vehicle?.ordinal ?? data.carOrdinal;
       if (sessionCarOrdinal == null || String(sessionCarOrdinal) !== normalizedCarA) return;
+      if (data.tuneSnapshot && tuneVersion(data.tuneSnapshot) !== tuneVersion(data.tuneId === tuneIdA ? tuneA : tuneB)) return;
       if (data.tuneId === tuneIdA) {
         sessionsA.push(data);
       } else if (data.tuneId === tuneIdB) {
@@ -271,16 +280,16 @@ router.post('/', express.json(), asyncHandler(async (req, res) => {
     carOrdinal: body.carOrdinal || body.vehicleId || null,
     vehicleId: body.vehicleId || null,
     basePi: validation.computed.basePi,
-    targetPi: body.generationMode === 'ai' ? body.targetPi : null,
+    targetPi: ['ai','local'].includes(body.generationMode) ? body.targetPi : null,
     totalPi: validation.computed.confirmedPi,
     estimatedPi: validation.computed.unknownPiCount ? null : validation.computed.estimate,
     piUpperEstimate: validation.computed.upperEstimate,
     piStatus: validation.computed.status,
     piConfirmed: validation.computed.status === 'user_confirmed',
     validationWarnings: validation.warnings,
-    generationMode: body.generationMode === 'assisted' ? 'assisted' : (body.generationMode === 'ai' ? 'ai' : 'manual'),
-    raceType: body.generationMode === 'ai' ? body.raceType || 'road' : null,
-    segmentType: body.generationMode === 'ai' ? body.segmentType || 'balanced' : null,
+    generationMode: body.generationMode || 'manual',
+    raceType: body.raceType || null,
+    segmentType: body.segmentType || null,
     driveType: ['fwd', 'rwd', 'awd'].includes(body.driveType) ? body.driveType : validation.resolved.effectiveDriveType,
     createdAt: now,
     updatedAt: now,
@@ -354,16 +363,16 @@ router.put('/:tuneId', express.json(), asyncHandler(async (req, res) => {
     tune.carOrdinal = body.vehicleId;
   }
   tune.basePi = validation.computed.basePi;
-  tune.targetPi = candidate.generationMode === 'ai' ? candidate.targetPi : null;
+  tune.targetPi = ['ai','local'].includes(candidate.generationMode) ? candidate.targetPi : null;
   tune.totalPi = validation.computed.confirmedPi;
   tune.estimatedPi = validation.computed.unknownPiCount ? null : validation.computed.estimate;
   tune.piUpperEstimate = validation.computed.upperEstimate;
   tune.piStatus = validation.computed.status;
   tune.piConfirmed = validation.computed.status === 'user_confirmed';
   tune.validationWarnings = validation.warnings;
-  tune.generationMode = candidate.generationMode === 'assisted' ? 'assisted' : (candidate.generationMode === 'ai' ? 'ai' : 'manual');
-  tune.raceType = candidate.generationMode === 'ai' ? candidate.raceType || 'road' : null;
-  tune.segmentType = candidate.generationMode === 'ai' ? candidate.segmentType || 'balanced' : null;
+  tune.generationMode = candidate.generationMode || 'manual';
+  tune.raceType = candidate.raceType || null;
+  tune.segmentType = candidate.segmentType || null;
   if (body.tuningCapabilities !== undefined) tune.tuningCapabilities = body.tuningCapabilities || null;
   tune.driveType = ['fwd', 'rwd', 'awd'].includes(candidate.driveType) ? candidate.driveType : validation.resolved.effectiveDriveType;
   if (body.params !== undefined) tune.params = body.params;

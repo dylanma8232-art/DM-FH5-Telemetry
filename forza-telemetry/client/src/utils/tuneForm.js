@@ -22,6 +22,7 @@ export const FIX_PARAM_MAP = {
   rearARB: 'suspension.rearARB',
   frontRideHeight: 'suspension.frontRideHeight',
   rearRideHeight: 'suspension.rearRideHeight',
+  frontDiffAccel: 'drivetrain.frontDiffAccel', rearDiffAccel: 'drivetrain.rearDiffAccel',
   diffAccel: 'drivetrain.diffAccel',
   diffDecel: 'drivetrain.diffDecel',
   diffCenter: 'drivetrain.diffCenter',

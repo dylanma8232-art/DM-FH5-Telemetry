@@ -1,3 +1,4 @@
+import { applyGameRanges, rangeScope } from './workshop-ranges.js';
 import { applyPiPredictions, predictBuildPi } from './pi-model.js';
 
 const option = (id, label, piEstimate = 0, extra = {}) => ({ id, label, piEstimate, ...extra });
@@ -211,15 +212,11 @@ function buildCommonSlots(profile, selections) {
 }
 
 function buildTuneParameters(profile, selections, slots, declaredDriveType = null) {
-  // 胎压与车轮定位（FH5 游戏全车系出厂默认可调）
+  // 胎压默认可调，定位取决于悬挂或玩家确认。
   const parameters = [
     tune('tire_pressure_front', 1.0, 3.8, 0.01),
     tune('tire_pressure_rear', 1.0, 3.8, 0.01),
-    tune('tire_camber_front', -5, 5, 0.1),
-    tune('tire_camber_rear', -5, 5, 0.1),
-    tune('tire_toe_front', -5, 5, 0.1),
-    tune('tire_toe_rear', -5, 5, 0.1),
-    tune('caster_front', 1, 7, 0.1)
+
   ];
 
   // 辅助检测：支持兼顾配件选装模式（selections[slotId].optionId）与能力清单声明模式（slots[slotId].options.adjustable）
@@ -231,6 +228,16 @@ function buildTuneParameters(profile, selections, slots, declaredDriveType = nul
     if (selected && selected[checkProperty] === true) return true;
     return false;
   };
+
+  if (isAdjustable('alignment') || isAdjustable('suspension') || profile.stockAdjustableSuspension) {
+    parameters.push(
+    tune('tire_camber_front', -5, 5, 0.1),
+    tune('tire_camber_rear', -5, 5, 0.1),
+    tune('tire_toe_front', -5, 5, 0.1),
+    tune('tire_toe_rear', -5, 5, 0.1),
+    tune('caster_front', 1, 7, 0.1)
+    );
+  }
 
   // 1. 悬挂与弹簧/阻尼解算
   if (isAdjustable('suspension') || profile.stockAdjustableSuspension) {
@@ -258,8 +265,7 @@ function buildTuneParameters(profile, selections, slots, declaredDriveType = nul
   if (isGearsAdjustable) {
     const transSlot = slots.find(slot => slot.id === 'transmission');
     const selectedOpt = transSlot?.options?.find(item => item.id === selections.transmission?.optionId);
-    const firstOptWithGear = transSlot?.options?.find(item => item.gearCount);
-    const gearCount = selectedOpt?.gearCount || firstOptWithGear?.gearCount || 6;
+    const gearCount = selectedOpt?.gearCountConfidence === 'unknown' ? 0 : selectedOpt?.gearCount || profile.stockGearCount || 0;
     for (let gear = 1; gear <= gearCount; gear++) {
       parameters.push(tune(`gear_${gear}`, 0.5, 6, 0.01, null, 'vehicle_specific_unknown'));
     }
@@ -327,6 +333,7 @@ export function resolveTuningCapabilities(profile, capabilities = {}, context = 
   const isDifferentialAdjustable = caps.differential === true || caps.diff === true;
 
   const normalized = {
+    buildLabel: String(caps.buildLabel || '').trim().slice(0, 100),
     // 能力清单是用户逐项确认的结果；未勾选不能默认视作可调。
     alignment: caps.alignment === true,
     suspension: isSuspensionAdjustable,
@@ -367,7 +374,8 @@ export function resolveTuningCapabilities(profile, capabilities = {}, context = 
       'tire_camber_front', 'tire_camber_rear', 'tire_toe_front', 'tire_toe_rear', 'caster_front'
     ].includes(parameter.id));
 
-  return { capabilities: normalized, tuneParameters };
+  const specific = new Map((profile?.tuneParameters || []).filter(p => isConditionMet(p.when, context.parts || {})).map(p => [p.id,p]));
+  return { capabilities: normalized, tuneParameters: tuneParameters.map(p => ({...p,...specific.get(p.id)})) };
 }
 
 /** Resolve one vehicle's special options plus FH5's broadly shared upgrade shop. */
@@ -868,7 +876,7 @@ const readTuneValue = (payload, path) => payload?.[path[0]]?.[path[1]];
 
 /** 服务端保存前的统一校验；basePi 以车辆档案为准，totalPi 是用户确认的方案最终 PI。 */
 export function validateTunePayload(profile, payload = {}) {
-  const mode = payload.generationMode === 'ai' ? 'ai' : (payload.generationMode === 'assisted' ? 'assisted' : 'manual');
+  const mode = payload.generationMode || 'manual';
   const parts = Object.fromEntries(Object.entries(payload.parts || {}).flatMap(([slotId, selection]) => {
     const optionId = selection?.optionId || selection?.tier;
     return optionId ? [[slotId, { optionId }]] : [];
@@ -877,8 +885,10 @@ export function validateTunePayload(profile, payload = {}) {
   // 否则例如原厂后驱置换为四驱后，校验器会把四驱误判为原厂项并过滤掉。
   // 当前驱动必须始终由已保存的 drivetrain_swap 选择推导。
   const resolvedForDrive = resolveUpgradeProfile(profile, parts);
+  let normalizedCapabilities;
   if (payload.tuningCapabilities && typeof payload.tuningCapabilities === 'object') {
-    const capabilityResult = resolveTuningCapabilities(profile, payload.tuningCapabilities, { driveType: payload.driveType });
+    const capabilityResult = resolveTuningCapabilities(profile, payload.tuningCapabilities, { driveType: payload.driveType, parts });
+    normalizedCapabilities = capabilityResult.capabilities;
     resolvedForDrive.tuneParameters = capabilityResult.tuneParameters;
     resolvedForDrive.effectiveDriveType = capabilityResult.capabilities.driveType || resolvedForDrive.effectiveDriveType;
   }
@@ -888,6 +898,7 @@ export function validateTunePayload(profile, payload = {}) {
   const warnings = [];
 
   const resolved = build.resolved;
+  resolved.tuneParameters = applyGameRanges(resolved.tuneParameters, rangeScope(payload.vehicleId || profile?.id, parts, normalizedCapabilities, resolved.effectiveDriveType || payload.driveType));
   const allowedParameters = new Map((resolved.tuneParameters || []).map(parameter => [parameter.id, parameter]));
   for (const [parameterId, path] of Object.entries(TUNE_FIELD_PATHS)) {
     const raw = readTuneValue(payload, path);
@@ -898,6 +909,10 @@ export function validateTunePayload(profile, payload = {}) {
       continue;
     }
     const parameter = allowedParameters.get(parameterId);
+    if (mode === 'local' && (!parameter?.range || parameter.rangeConfidence === 'vehicle_specific_unknown')) {
+      errors.push('当前构型缺少可用游戏范围：' + path.join('.'));
+      continue;
+    }
     if (!parameter) {
       continue;
     }
@@ -925,6 +940,7 @@ export function validateTunePayload(profile, payload = {}) {
     errors.push('方案 PI 必须是 100 到 999 之间的整数。');
   }
   const validTargets = new Set([500, 600, 700, 800, 900, 998, 999]);
+  if (mode === 'local' && (!validTargets.has(targetPi) || (hasConfirmedPi ? confirmedPi : upperEstimate) > targetPi)) errors.push('本地方案超过目标等级或目标无效。');
   if (mode === 'ai' && !validTargets.has(targetPi)) errors.push('AI 目标 PI 等级无效。');
   if (mode === 'ai' && upperEstimate !== null) {
     if (upperEstimate > targetPi) warnings.push(`AI 方案的保守 PI 上界 ${upperEstimate} 超过目标等级上限 ${targetPi}。`);

@@ -1,15 +1,17 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2011 Bugatti Veyron Super Sport",
-  "basePi": 913,
-  "baseDriveType": "awd",
+  "name": "2011 BMW X5 M Forza Edition",
+  "basePi": 998,
+  "baseDriveType": "rwd",
   "stockSpecs": {
-    "powerHp": 1183,
-    "torqueNm": 1498,
-    "massKg": 1834,
-    "topSpeedKph": 431,
-    "rearTireWidthMm": 365
+    "powerHp": 552,
+    "torqueNm": 679,
+    "frontWeightRatio": 0.52,
+    "enginePosition": "front",
+    "massKg": 1870,
+    "topSpeedKph": 357,
+    "rearTireWidthMm": 295
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
@@ -28,26 +30,69 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.075Z"
+      "importedAt": "2026-12-03T03:02:07.553Z"
     }
   ],
   "slots": [
     {
-      "id": "appearance_options",
-      "label": "外观改装",
-      "group": "车辆专属",
+      "id": "aspiration_swap",
+      "label": "增压方式置换",
+      "group": "置换",
       "scope": "vehicle_specific",
+      "tierSystem": false,
+      "replaceCommonOptions": true,
       "options": [
         {
           "id": "stock",
-          "label": "原厂外观",
+          "label": "保持原厂增压方式",
           "piEstimate": 0
         },
         {
-          "id": "listed_appearance",
-          "label": "已知有外观选项，细项待核验",
-          "sourceValue": "Safety Lights",
-          "confidence": "category_only"
+          "id": "aspiration_tt",
+          "label": "双涡轮增压",
+          "sourceValue": "TT"
+        }
+      ]
+    },
+    {
+      "id": "front_aero",
+      "label": "前部空气动力学",
+      "group": "车辆专属",
+      "scope": "vehicle_specific",
+      "replaceCommonOptions": true,
+      "options": [
+        {
+          "id": "stock",
+          "label": "原厂前部",
+          "piEstimate": 0
+        },
+        {
+          "id": "adjustable",
+          "label": "可调前部件",
+          "sourceValue": "Forza",
+          "adjustable": true,
+          "confidence": "source_explicit"
+        }
+      ]
+    },
+    {
+      "id": "rear_aero",
+      "label": "尾翼",
+      "group": "车辆专属",
+      "scope": "vehicle_specific",
+      "replaceCommonOptions": true,
+      "options": [
+        {
+          "id": "stock",
+          "label": "原厂尾翼",
+          "piEstimate": 0
+        },
+        {
+          "id": "adjustable",
+          "label": "可调尾翼",
+          "sourceValue": "Forza",
+          "adjustable": true,
+          "confidence": "source_explicit"
         }
       ]
     }

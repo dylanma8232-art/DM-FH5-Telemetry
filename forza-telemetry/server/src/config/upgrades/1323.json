@@ -1,24 +1,26 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2011 Volkswagen Scirocco R",
-  "basePi": 663,
-  "baseDriveType": "fwd",
+  "name": "2011 SUBARU WRX STI ",
+  "basePi": 668,
+  "baseDriveType": "awd",
   "stockSpecs": {
-    "powerHp": 261,
-    "torqueNm": 350,
-    "massKg": 1344,
-    "topSpeedKph": 259,
-    "frontTireWidthMm": 235,
-    "rearTireWidthMm": 235
+    "powerHp": 305,
+    "torqueNm": 393,
+    "frontWeightRatio": 0.58,
+    "enginePosition": "front",
+    "massKg": 1535,
+    "topSpeedKph": 266,
+    "frontTireWidthMm": 245,
+    "rearTireWidthMm": 245
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
     "track_width_front": {
-      "availability": "verified_absent"
+      "availability": "source_explicit"
     },
     "track_width_rear": {
-      "availability": "verified_absent"
+      "availability": "source_explicit"
     }
   },
   "stockAspiration": "t",
@@ -29,7 +31,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.082Z"
+      "importedAt": "2026-12-03T03:02:07.560Z"
     }
   ],
   "slots": [
@@ -46,24 +48,73 @@
           "piEstimate": 0
         },
         {
-          "id": "engine_300",
-          "label": "1.6L I4 - Turbo Rally · 300 马力",
-          "sourceValue": "300",
-          "engineName": "1.6L I4 - Turbo Rally",
+          "id": "engine_415",
+          "label": "6.2L V8 · 415 马力",
+          "sourceValue": "415",
+          "engineName": "6.2L V8",
           "engineNameStatus": "power_unique",
           "engineCandidates": [
             {
-              "name": "1.6L I4 - Turbo Rally",
-              "sourceVehicle": null,
-              "powerHp": 300,
-              "torqueLbFt": 332,
+              "name": "6.2L V8",
+              "sourceVehicle": "Chevrolet Super Sport",
+              "powerHp": 415,
+              "torqueLbFt": 415,
+              "aspiration": "na",
+              "priceCredits": 20000,
+              "added": "Series 0"
+            }
+          ],
+          "piEstimate": 4,
+          "performanceScore": 110
+        },
+        {
+          "id": "engine_330",
+          "label": "2.0L F4 - Turbo Rally · 330 马力",
+          "sourceValue": "330",
+          "engineName": "2.0L F4 - Turbo Rally",
+          "engineNameStatus": "power_unique",
+          "engineCandidates": [
+            {
+              "name": "2.0L F4 - Turbo Rally",
+              "sourceVehicle": "Subaru WRX STI VT15R Rally Car",
+              "powerHp": 330,
+              "torqueLbFt": 480,
               "aspiration": "1t",
               "priceCredits": 28000,
               "added": "Series 0"
             }
           ],
-          "piEstimate": 2,
-          "performanceScore": 39
+          "piEstimate": 1,
+          "performanceScore": 25
+        },
+        {
+          "id": "engine_493_34k",
+          "label": "4.0L F6 · 493 马力",
+          "sourceValue": "493(34k)",
+          "engineName": "4.0L F6",
+          "engineNameStatus": "power_unique",
+          "engineCandidates": [
+            {
+              "name": "4.0L F6",
+              "sourceVehicle": "Porsche 911 GT3 RS 4.0",
+              "powerHp": 493,
+              "torqueLbFt": 339,
+              "aspiration": "na",
+              "priceCredits": 30000,
+              "added": "Series 0"
+            },
+            {
+              "name": "4.0L F6",
+              "sourceVehicle": "Porsche 911 GT3 RS",
+              "powerHp": 493,
+              "torqueLbFt": 339,
+              "aspiration": "na",
+              "priceCredits": 34000,
+              "added": "Series 0"
+            }
+          ],
+          "piEstimate": 8,
+          "performanceScore": 188
         }
       ]
     },
@@ -81,7 +132,7 @@
         {
           "id": "listed_appearance",
           "label": "已知有外观选项，细项待核验",
-          "sourceValue": "Aftermarket",
+          "sourceValue": "Rally lights",
           "confidence": "category_only"
         }
       ]

@@ -1,3 +1,4 @@
+import { TUNE_DEFAULT_KEY_MAP, gameTarget } from '../utils/gameTuneParameters.js'
 import { portableTune, generateShareCode, parseShareCode } from '../utils/tuneTransfer.js'
 import { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react'
 import {
@@ -174,9 +175,9 @@ export function useTuneManager({ onNavigate, navIntent }) {
     setUpgradeShop,
     draftVersionRef,
     dirtyParamsRef,
-    onAiApplied: () => {
+    onPlanApplied: mode => {
       setSolutionPi(null)
-      _setBuildMode('ai')
+      _setBuildMode(mode)
     }
   })
 
@@ -352,45 +353,6 @@ export function useTuneManager({ onNavigate, navIntent }) {
   
 
   // getTuneDefaults 返回扁平 key（如 tire_pressure_front），需映射为嵌套 formData 格式
-  const TUNE_DEFAULT_KEY_MAP = {
-    tire_pressure_front: ['tires', 'frontPressure'],
-    tire_pressure_rear: ['tires', 'rearPressure'],
-    tire_camber_front: ['tires', 'frontCamber'],
-    tire_camber_rear: ['tires', 'rearCamber'],
-    tire_toe_front: ['tires', 'frontToe'],
-    tire_toe_rear: ['tires', 'rearToe'],
-    caster_front: ['tires', 'frontCaster'],
-    spring_front: ['suspension', 'frontSpring'],
-    spring_rear: ['suspension', 'rearSpring'],
-    damping_front: ['suspension', 'frontDamping'],
-    damping_rear: ['suspension', 'rearDamping'],
-    rebound_front: ['suspension', 'frontRebound'],
-    rebound_rear: ['suspension', 'rearRebound'],
-    bump_front: ['suspension', 'frontBump'],
-    bump_rear: ['suspension', 'rearBump'],
-    arb_front: ['suspension', 'frontARB'],
-    arb_rear: ['suspension', 'rearARB'],
-    ride_height_front: ['suspension', 'frontRideHeight'],
-    ride_height_rear: ['suspension', 'rearRideHeight'],
-    diff_accel: ['drivetrain', 'diffAccel'],
-    diff_decel: ['drivetrain', 'diffDecel'],
-    diff_center: ['drivetrain', 'diffCenter'],
-    diff_front_accel: ['drivetrain', 'frontDiffAccel'],
-    diff_front_decel: ['drivetrain', 'frontDiffDecel'],
-    diff_rear_accel: ['drivetrain', 'rearDiffAccel'],
-    diff_rear_decel: ['drivetrain', 'rearDiffDecel'],
-    final_drive: ['drivetrain', 'finalDrive'],
-    gear_1: ['drivetrain', 'gear1'],
-    gear_2: ['drivetrain', 'gear2'],
-    gear_3: ['drivetrain', 'gear3'],
-    gear_4: ['drivetrain', 'gear4'],
-    gear_5: ['drivetrain', 'gear5'],
-    gear_6: ['drivetrain', 'gear6'],
-    gear_7: ['drivetrain', 'gear7'], gear_8: ['drivetrain', 'gear8'], gear_9: ['drivetrain', 'gear9'], gear_10: ['drivetrain', 'gear10'],
-    brake_balance: ['brakes', 'balance'], brake_pressure: ['brakes', 'pressure'],
-    downforce_front: ['aero', 'frontDownforce'],
-    downforce_rear: ['aero', 'rearDownforce'],
-  };
 
   const importedDraft = useRef(null)
   const saving = useRef(false)
@@ -437,7 +399,8 @@ export function useTuneManager({ onNavigate, navIntent }) {
 
       const normalizeGroup = (category, values) => Object.fromEntries(Object.entries(values || {}).map(([field, raw]) => {
         const constraint = tuneConstraints[`${category}.${field}`]
-        if (raw === '' || raw === null || raw === undefined || !constraint || constraint.locked || !Number.isFinite(Number(raw))) return [field, raw]
+        if (constraint?.locked) return [field, editingTune && constraint.rangeConfidence === 'vehicle_specific_unknown' ? raw : '']
+        if (raw === '' || raw === null || raw === undefined || !constraint || !Number.isFinite(Number(raw))) return [field, raw]
         let value = Number(raw)
         if (category === 'tires' && (field === 'frontPressure' || field === 'rearPressure') && value > constraint.max * 2) {
           value *= 0.0689476
@@ -461,10 +424,10 @@ export function useTuneManager({ onNavigate, navIntent }) {
         tags: typeof formData.tags === 'string' ? formData.tags.split(',').map(t => t.trim()).filter(Boolean) : (Array.isArray(formData.tags) ? formData.tags : []),
         vehicleId: formData.vehicleId || null,
         basePi,
-        targetPi: buildMode === 'ai' ? targetPi : null,
+        targetPi: ['ai','local'].includes(buildMode) ? targetPi : null,
         totalPi: confirmedPi,
         piConfirmed: solutionPi !== null,
-        generationMode: buildMode === 'capability' ? 'assisted' : (buildMode === 'ai' ? 'ai' : 'manual'),
+        generationMode: buildMode === 'capability' ? 'assisted' : (['ai','local'].includes(buildMode) ? buildMode : 'manual'),
         raceType: aiRaceType,
         segmentType,
         driveType: resolveEffectiveDriveType(formData.parts, aiDriveType, upgradeShop, vehicles[formData.vehicleId]),
@@ -591,9 +554,10 @@ export function useTuneManager({ onNavigate, navIntent }) {
     setSolutionPi(tune.piStatus === 'user_confirmed' ? Number(tune.totalPi) : null)
     const savedTargetPi = Number(tune.targetPi)
     setTargetPi(isPiClassCap(savedTargetPi) ? savedTargetPi : nextPiClassCap(tune.basePi || 500))
+    if (formData.vehicleId === tune.vehicleId) refreshUpgradeShop(tune.vehicleId,tune.parts,tune.driveType,tune.tuningCapabilities)
     setEditingTune(tune.id)
     setWizardStep(3)
-    _setBuildMode(tune.generationMode === 'ai' ? 'ai' : (tune.generationMode === 'assisted' ? 'capability' : 'manual'))
+    _setBuildMode(['ai','local'].includes(tune.generationMode) ? tune.generationMode : (tune.generationMode === 'assisted' ? 'capability' : 'manual'))
     setAiRaceType(tune.raceType || 'road')
     setSegmentType(tune.segmentType || 'balanced')
     setAiDriveType(tune.driveType || 'awd')
@@ -872,7 +836,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
           const isGear = isGearKey(cat, field)
           // 齿比保留2位小数；其余参数限1位小数
           const displayVal = typeof val === 'number'
-            ? Number(val.toFixed(isGear ? 2 : 1))
+            ? val
             : val
           mapped[`${cat}.${field}`] = displayVal
         }
@@ -1071,168 +1035,13 @@ export function useTuneManager({ onNavigate, navIntent }) {
 
   // 根据当前配件及物理能力配置精准计算调校参数约束
   const tuneConstraints = useMemo(() => {
-    const currentParts = formData.parts || {};
-    const rawConstraints = getTuneConstraints(currentParts, formData.freeMode);
-
-    // 如果 upgradeShop 提供了专属参数范围覆盖，则补充合并范围
-    if (upgradeShop && Array.isArray(upgradeShop.tuneParameters) && upgradeShop.tuneParameters.length > 0) {
-      upgradeShop.tuneParameters.forEach(parameter => {
-        if (!parameter?.id || !parameter.range) return;
-        if (rawConstraints[parameter.id]) {
-          rawConstraints[parameter.id] = {
-            ...rawConstraints[parameter.id],
-            locked: false,
-            min: parameter.range.min,
-            max: parameter.range.max,
-            step: parameter.range.step || rawConstraints[parameter.id].step || null
-          };
-        }
-      });
-    }
-
-    // 联动响应 `formData.tuningCapabilities` 中的显式声明与点击状态
-    const caps = formData.tuningCapabilities || {};
-
-    const capabilityOverrides = {
-      // 轮胎定位 / 悬挂对齐 (倾角/束角/前倾角)
-      'tire_camber_front': caps.alignment === false ? false : (caps.alignment ? true : null),
-      'tire_camber_rear': caps.alignment === false ? false : (caps.alignment ? true : null),
-      'tire_toe_front': caps.alignment === false ? false : (caps.alignment ? true : null),
-      'tire_toe_rear': caps.alignment === false ? false : (caps.alignment ? true : null),
-      'caster_front': caps.alignment === false ? false : (caps.alignment ? true : null),
-
-      // 弹簧与避震
-      'spring_front': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'spring_rear': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'damping_front': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'damping_rear': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'rebound_front': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'rebound_rear': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'bump_front': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'bump_rear': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'ride_height_front': caps.springs === 'none' ? false : (caps.springs ? true : null),
-      'ride_height_rear': caps.springs === 'none' ? false : (caps.springs ? true : null),
-
-      // 防倾杆 (支持 both, front_only, rear_only, none)
-      'arb_front': (caps.antiRollBars === 'none' || caps.antiRollBars === 'rear_only') ? false : ((caps.antiRollBars === 'both' || caps.antiRollBars === 'front_only' || caps.antiRollBars === 'race') ? true : null),
-      'arb_rear': (caps.antiRollBars === 'none' || caps.antiRollBars === 'front_only') ? false : ((caps.antiRollBars === 'both' || caps.antiRollBars === 'rear_only' || caps.antiRollBars === 'race') ? true : null),
-
-      // 传动比
-      'final_drive': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_1': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_2': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_3': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_4': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_5': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_6': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_7': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_8': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_9': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-      'gear_10': caps.transmission === 'none' ? false : (caps.transmission ? true : null),
-
-      // 差速器
-      'diff_accel': caps.differential === false ? false : (caps.differential ? true : null),
-      'diff_decel': caps.differential === false ? false : (caps.differential ? true : null),
-      'diff_front_accel': caps.differential === false ? false : (caps.differential ? true : null),
-      'diff_front_decel': caps.differential === false ? false : (caps.differential ? true : null),
-      'diff_rear_accel': caps.differential === false ? false : (caps.differential ? true : null),
-      'diff_rear_decel': caps.differential === false ? false : (caps.differential ? true : null),
-      'diff_center': caps.differential === false ? false : (caps.differential ? true : null),
-
-      // 刹车
-      'brake_balance': caps.brakes === false ? false : (caps.brakes ? true : null),
-      'brake_pressure': caps.brakes === false ? false : (caps.brakes ? true : null),
-
-      // 前/后下压力 (支持 aero = both, front_only, rear_only, none 或 frontAero/rearAero 显式布尔)
-      'downforce_front': (caps.frontAero === false || caps.aero === 'none' || caps.aero === 'rear_only') ? false : ((caps.frontAero === true || caps.aero === 'both' || caps.aero === 'front_only') ? true : null),
-      'downforce_rear': (caps.rearAero === false || caps.aero === 'none' || caps.aero === 'front_only') ? false : ((caps.rearAero === true || caps.aero === 'both' || caps.aero === 'rear_only') ? true : null)
-    };
-
-    for (const [key, isEnabled] of Object.entries(capabilityOverrides)) {
-      if (isEnabled === true) {
-        const existing = rawConstraints[key] || {};
-        rawConstraints[key] = {
-          ...existing,
-          locked: false,
-          min: existing.min ?? (key.startsWith('downforce') ? 50 : (key.startsWith('diff') ? 0 : 1)),
-          max: existing.max ?? (key.startsWith('downforce') ? 300 : (key.startsWith('diff') ? 100 : 100)),
-          step: existing.step ?? 1
-        };
-      } else if (isEnabled === false || rawConstraints[key]?.locked !== false) {
-        // 未显式点击解锁且配件未达标的，无条件 100% 强行保持锁定！
-        rawConstraints[key] = {
-          ...(rawConstraints[key] || {}),
-          locked: true,
-          lockReason: '需升级'
-        };
-      }
-    }
-
-
-    // getTuneConstraints 返回扁平 key（如 tire_pressure_front），
-    // UI 使用嵌套路径（如 tires.frontPressure），这里做映射转换
-    const PARAM_KEY_MAP = {
-      'tire_pressure_front': 'tires.frontPressure',
-      'tire_pressure_rear': 'tires.rearPressure',
-      'tire_camber_front': 'tires.frontCamber',
-      'tire_camber_rear': 'tires.rearCamber',
-      'tire_toe_front': 'tires.frontToe',
-      'tire_toe_rear': 'tires.rearToe',
-      'caster_front': 'tires.frontCaster',
-      'spring_front': 'suspension.frontSpring',
-      'spring_rear': 'suspension.rearSpring',
-      'damping_front': 'suspension.frontDamping',
-      'damping_rear': 'suspension.rearDamping',
-      'rebound_front': 'suspension.frontRebound',
-      'rebound_rear': 'suspension.rearRebound',
-      'bump_front': 'suspension.frontBump',
-      'bump_rear': 'suspension.rearBump',
-      'arb_front': 'suspension.frontARB',
-      'arb_rear': 'suspension.rearARB',
-      'ride_height_front': 'suspension.frontRideHeight',
-      'ride_height_rear': 'suspension.rearRideHeight',
-      'diff_accel': 'drivetrain.diffAccel',
-      'diff_decel': 'drivetrain.diffDecel',
-      'diff_front_accel': 'drivetrain.frontDiffAccel',
-      'diff_front_decel': 'drivetrain.frontDiffDecel',
-      'diff_rear_accel': 'drivetrain.rearDiffAccel',
-      'diff_rear_decel': 'drivetrain.rearDiffDecel',
-      'diff_center': 'drivetrain.diffCenter',
-      'final_drive': 'drivetrain.finalDrive',
-      'gear_1': 'drivetrain.gear1', 'gear_2': 'drivetrain.gear2',
-      'gear_3': 'drivetrain.gear3', 'gear_4': 'drivetrain.gear4',
-      'gear_5': 'drivetrain.gear5', 'gear_6': 'drivetrain.gear6',
-      'gear_7': 'drivetrain.gear7', 'gear_8': 'drivetrain.gear8',
-      'gear_9': 'drivetrain.gear9', 'gear_10': 'drivetrain.gear10',
-      'brake_balance': 'brakes.balance',
-      'brake_pressure': 'brakes.pressure',
-      'downforce_front': 'aero.frontDownforce',
-      'downforce_rear': 'aero.rearDownforce'
-    };
-
-    const getLockedHint = (constraint) => {
-      if (!constraint.locked || !constraint.reqCategory) return '';
-      const cat = PART_CATEGORIES.find(c => c.id === constraint.reqCategory);
-      const tier = TIER_LABELS[constraint.reqTier];
-      if (cat && tier) {
-        return `需改装 ${tier.zh}${cat.label}解锁`;
-      }
-      return '需升级配件';
-    };
-
     const mapped = {};
-    for (const [flatKey, constraint] of Object.entries(rawConstraints)) {
-      const dotPath = PARAM_KEY_MAP[flatKey];
-      const enhancedConstraint = {
-        ...constraint,
-        lockedHint: getLockedHint(constraint)
-      };
-      if (dotPath) {
-        mapped[dotPath] = enhancedConstraint;
-      } else {
-        // 未知 key 保持原样
-        mapped[flatKey] = enhancedConstraint;
-      }
+    const allowed = new Map((upgradeShop?.tuneParameters || []).map(p => [p.id,p]));
+    for (const [id,path] of Object.entries(TUNE_DEFAULT_KEY_MAP)) {
+      const p = allowed.get(id);
+      const pending = p?.rangeConfidence === 'vehicle_specific_unknown';
+      mapped[path.join('.')] = { ...p?.range, id, rangeConfidence:p?.rangeConfidence,
+        locked: !p || pending, lockedHint: !p ? '当前构型不可调' : pending ? '待核对游戏范围' : '' };
     }
     return mapped;
   }, [formData.parts, formData.tuningCapabilities, formData.freeMode, upgradeShop])
@@ -1316,11 +1125,28 @@ export function useTuneManager({ onNavigate, navIntent }) {
           ? (savedDraft?.[category]?.[field])
           : (formData[category]?.[field])
         if (originalValue != null && originalValue !== '' && Number.isFinite(Number(originalValue)) && Number.isFinite(fix?.delta)) {
-          suggestedValue = Number((Number(originalValue) + fix.delta).toFixed(2))
+          suggestedValue = gameTarget(upgradeShop?.tuneParameters, key, originalValue, fix.delta, fix.relative) ?? undefined
         }
       }
     }
+    const constraint = tuneConstraints[key];
     return {
+      rangeConfidence: constraint?.rangeConfidence,
+      onRecordRange: constraint?.rangeConfidence ? async range => {
+        const version = draftVersionRef.current;
+        const result = await api.vehicles.saveGameRange(formData.vehicleId,{parts:formData.parts,capabilities:formData.tuningCapabilities,driveType:upgradeShop.effectiveDriveType || upgradeShop.baseDriveType,parameter:constraint.id,range});
+        if (version !== draftVersionRef.current) return;
+        const next = {...upgradeShop,tuneParameters:upgradeShop.tuneParameters.map(p => p.id === result.parameter ? {...p,...result} : p)};
+        setUpgradeShop(next);
+        const recommended = getInitialParameterRecommendations({...next,actualPi:solutionPi},aiRaceType,segmentType);
+        const value = recommended[category]?.[field];
+        if (value != null) setFormData(prev => {
+          const manual = dirtyParamsRef.current.has(key) && Number.isFinite(Number(prev[category]?.[field]));
+          const base = manual ? Number(prev[category][field]) : value;
+          const adjusted = Math.min(range.max,Math.max(range.min,range.min+Math.round((base-range.min)/range.step)*range.step));
+          return {...prev,[category]:{...prev[category],[field]:Number(adjusted.toFixed(8))}};
+        });
+      } : undefined,
       defaultValue: tuneDefaults[key],
       highlighted: highlightedParams.includes(key),
       onResetDefault: () => resetParamToDefault(category, field),

@@ -1,14 +1,16 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2013 Dodge SRT Viper GTS",
-  "basePi": 813,
+  "name": "2013 Dodge SRT Viper GTS Anniversary Edition",
+  "basePi": 900,
   "baseDriveType": "rwd",
   "stockSpecs": {
     "powerHp": 640,
     "torqueNm": 813,
-    "massKg": 1495,
-    "topSpeedKph": 335,
+    "frontWeightRatio": 0.49,
+    "enginePosition": "front",
+    "massKg": 1200,
+    "topSpeedKph": 345,
     "rearTireWidthMm": 355
   },
   "commonTemplate": "combustion_road",
@@ -28,7 +30,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.076Z"
+      "importedAt": "2026-12-03T03:02:07.553Z"
     }
   ],
   "slots": [
@@ -97,44 +99,21 @@
       ]
     },
     {
-      "id": "front_aero",
-      "label": "前部空气动力学",
+      "id": "appearance_options",
+      "label": "外观改装",
       "group": "车辆专属",
       "scope": "vehicle_specific",
-      "replaceCommonOptions": true,
       "options": [
         {
           "id": "stock",
-          "label": "原厂前部",
+          "label": "原厂外观",
           "piEstimate": 0
         },
         {
-          "id": "adjustable",
-          "label": "可调前部件",
-          "sourceValue": "Forza",
-          "adjustable": true,
-          "confidence": "source_explicit"
-        }
-      ]
-    },
-    {
-      "id": "rear_aero",
-      "label": "尾翼",
-      "group": "车辆专属",
-      "scope": "vehicle_specific",
-      "replaceCommonOptions": true,
-      "options": [
-        {
-          "id": "stock",
-          "label": "原厂尾翼",
-          "piEstimate": 0
-        },
-        {
-          "id": "adjustable",
-          "label": "可调尾翼",
-          "sourceValue": "Forza",
-          "adjustable": true,
-          "confidence": "source_explicit"
+          "id": "listed_appearance",
+          "label": "已知有外观选项，细项待核验",
+          "sourceValue": "Street kit",
+          "confidence": "category_only"
         }
       ]
     }

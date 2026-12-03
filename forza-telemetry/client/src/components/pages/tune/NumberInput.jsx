@@ -1,8 +1,9 @@
 import React from 'react';
+import { GameRange } from './GameRange';
 
 export const NumberInput = React.memo(function NumberInput({
   label, value, onChange, min, max, step, unit = '', locked = false,
-  lockedHint = '', defaultValue, highlighted = false, onResetDefault, suggestedValue
+  rangeConfidence, onRecordRange, lockedHint = '', defaultValue, highlighted = false, onResetDefault, suggestedValue
 }) {
   
   const handleChange = (e) => {
@@ -27,16 +28,15 @@ export const NumberInput = React.memo(function NumberInput({
     if (isNaN(num)) num = min;
     if (num < min) num = min;
     if (num > max) num = max;
-    onChange(num);
+    if (step > 0) num = Math.min(max, min + Math.round((num-min)/step)*step);
+    onChange(Number(num.toFixed(8)));
   };
 
   const adjust = (delta) => {
     if (locked) return;
     let num = parseFloat(value);
     if (isNaN(num)) num = defaultValue !== undefined ? defaultValue : min;
-    const stepStr = step.toString();
-    const precision = stepStr.includes('.') ? stepStr.split('.')[1].length : 0;
-    num = parseFloat((num + delta).toFixed(precision));
+    num = Number((min + Math.round((num + delta - min) / step) * step).toFixed(8));
     if (num < min) num = min;
     if (num > max) num = max;
     onChange(num);
@@ -150,6 +150,7 @@ export const NumberInput = React.memo(function NumberInput({
         )}
       </div>
 
+      <GameRange label={label} unit={unit} confidence={rangeConfidence} min={min} max={max} step={step} onSave={onRecordRange} />
       {suggestedValue !== undefined && !locked ? (
         <div style={{
           fontSize: 8, color: '#3fb950', marginTop: -2, marginBottom: 4,
@@ -163,7 +164,7 @@ export const NumberInput = React.memo(function NumberInput({
           fontSize: 8, color: '#d29922', marginTop: -2, marginBottom: 4,
           display: 'flex', alignItems: 'center', gap: 3
         }}>
-          <span>推荐: {typeof defaultValue === 'number' ? (Number.isInteger(defaultValue) ? defaultValue : defaultValue.toFixed(1)) : defaultValue}</span>
+          <span>推荐: {typeof defaultValue === 'number' ? defaultValue : defaultValue}</span>
           {onResetDefault && (
             <span onClick={(e) => { e.stopPropagation(); onResetDefault() }} style={{
               cursor: 'pointer', color: '#58a6ff', textDecoration: 'underline', fontSize: 7

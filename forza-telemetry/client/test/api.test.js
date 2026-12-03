@@ -268,3 +268,12 @@ test('验证记录、训练区间、工坊和报告保留同一选择', async t 
   globalThis.fetch=async()=>new Response('{"error":"字段过长"}',{status:400});
   await assert.rejects(api.sessions.saveReviewPlan('s',plan),err=>err.status===400);
 });
+
+test('游戏范围与个人基线通过唯一 API 入口并保留错误',async t=>{
+  const calls=[];let fail=false;t.mock.method(globalThis,'fetch',async(url,options)=>{calls.push({url,options});return new Response(JSON.stringify(fail?{error:'范围无效'}:{}),{status:fail?422:200})});
+  const range={range:{min:0,max:3,step:0.5}};
+  await api.vehicles.saveGameRange('123',range);await api.tunes.personalBaselines({vehicleId:123,trackId:'t',targetPi:800});
+  assert.equal(calls[0].url,'/api/vehicles/123/upgrades/range');assert.equal(calls[0].options.method,'PUT');assert.deepEqual(JSON.parse(calls[0].options.body),range);
+  assert.equal(calls[1].url,'/api/tunes/personal-baselines?vehicleId=123&trackId=t&targetPi=800');assert.equal(calls[1].options,undefined);
+  fail=true;await assert.rejects(api.vehicles.saveGameRange('123',range),{status:422});await assert.rejects(api.tunes.personalBaselines({}),{status:422});
+});

@@ -7,6 +7,8 @@
   "stockSpecs": {
     "powerHp": 493,
     "torqueNm": 458,
+    "frontWeightRatio": 0.43,
+    "enginePosition": "rear",
     "massKg": 1310,
     "topSpeedKph": 301,
     "frontTireWidthMm": 300,

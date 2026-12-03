@@ -1,15 +1,17 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2013 Mercedes-Benz A 45 AMG",
-  "basePi": 707,
+  "name": "2013 Mercedes-Benz E 63 AMG",
+  "basePi": 751,
   "baseDriveType": "awd",
   "stockSpecs": {
-    "powerHp": 355,
-    "torqueNm": 442,
-    "massKg": 1480,
-    "topSpeedKph": 296,
-    "rearTireWidthMm": 235
+    "powerHp": 577,
+    "torqueNm": 800,
+    "frontWeightRatio": 0.55,
+    "enginePosition": "front",
+    "massKg": 1940,
+    "topSpeedKph": 340,
+    "rearTireWidthMm": 285
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
@@ -20,7 +22,7 @@
       "availability": "verified_absent"
     }
   },
-  "stockAspiration": "t",
+  "stockAspiration": "tt",
   "stockAdjustableAeroFront": false,
   "stockAdjustableAeroRear": false,
   "gameVersion": "FH5 Series 24（公开表）",
@@ -28,26 +30,83 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.079Z"
+      "importedAt": "2026-12-03T03:02:07.557Z"
     }
   ],
   "slots": [
     {
-      "id": "appearance_options",
-      "label": "外观改装",
+      "id": "engine_swap",
+      "label": "引擎置换",
       "group": "车辆专属",
       "scope": "vehicle_specific",
+      "tierSystem": false,
       "options": [
         {
           "id": "stock",
-          "label": "原厂外观",
+          "label": "原厂引擎",
           "piEstimate": 0
         },
         {
-          "id": "listed_appearance",
-          "label": "已知有外观选项，细项待核验",
-          "sourceValue": "Street",
-          "confidence": "category_only"
+          "id": "engine_602",
+          "label": "5.2L V10 · 602 马力",
+          "sourceValue": "602",
+          "engineName": "5.2L V10",
+          "engineNameStatus": "power_unique",
+          "engineCandidates": [
+            {
+              "name": "5.2L V10",
+              "sourceVehicle": "Lamborghini Huracán LP 610-4",
+              "powerHp": 602,
+              "torqueLbFt": 413,
+              "aspiration": "na",
+              "priceCredits": 40000,
+              "added": "Series 0"
+            }
+          ],
+          "piEstimate": 1,
+          "performanceScore": 25
+        }
+      ]
+    },
+    {
+      "id": "front_aero",
+      "label": "前部空气动力学",
+      "group": "车辆专属",
+      "scope": "vehicle_specific",
+      "replaceCommonOptions": true,
+      "options": [
+        {
+          "id": "stock",
+          "label": "原厂前部",
+          "piEstimate": 0
+        },
+        {
+          "id": "adjustable",
+          "label": "可调前部件",
+          "sourceValue": "Forza",
+          "adjustable": true,
+          "confidence": "source_explicit"
+        }
+      ]
+    },
+    {
+      "id": "rear_aero",
+      "label": "尾翼",
+      "group": "车辆专属",
+      "scope": "vehicle_specific",
+      "replaceCommonOptions": true,
+      "options": [
+        {
+          "id": "stock",
+          "label": "原厂尾翼",
+          "piEstimate": 0
+        },
+        {
+          "id": "adjustable",
+          "label": "可调尾翼",
+          "sourceValue": "Forza",
+          "adjustable": true,
+          "confidence": "source_explicit"
         }
       ]
     }

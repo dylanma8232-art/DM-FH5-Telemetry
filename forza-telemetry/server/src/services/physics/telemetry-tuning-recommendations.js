@@ -3,10 +3,7 @@ const percent = (part, total) => total ? Math.round(part / total * 100) : 0;
 const control = (frame, name) => Number(frame.controls?.[name] ?? frame[name] ?? 0) / 255;
 const value = (frame, path, fallback = 0) => path.reduce((current, key) => current?.[key], frame) ?? fallback;
 
-const wheelValues = (frame, group) => [
-  value(frame, [group, 'frontLeft']), value(frame, [group, 'frontRight']),
-  value(frame, [group, 'rearLeft']), value(frame, [group, 'rearRight'])
-];
+const wheelValues = (frame, group) => ['frontLeft','frontRight','rearLeft','rearRight'].map(k => frame[group]?.[k]);
 
 const recommendation = (id, category, title, changes, evidence, confidence = '中') => ({
   id, category, title, changes, evidence, confidence,
@@ -17,7 +14,7 @@ const recommendation = (id, category, title, changes, evidence, confidence = '�
  * 不依赖保存方案的遥测调教建议。
  * 输出的是相对当前游戏数值的安全小步调整；页面若拿到本地方案，再把同一变化量换算为绝对目标值。
  */
-export function generateTelemetryTuningRecommendations(data = []) {
+export function generateTelemetryTuningRecommendations(data = [], context = {}) {
   let targetData = data;
   if (data.length > 5000) {
     const step = Math.ceil(data.length / 5000);
@@ -36,7 +33,7 @@ export function generateTelemetryTuningRecommendations(data = []) {
   const validTempRows = [];
 
   for (const frame of frames) {
-    const spd = Number(frame.speedKmh || 0);
+    const spd = Number(frame.speedKmh ?? frame.speedMs * 3.6);
     const accelRatio = control(frame, 'accel');
     const brakeRatio = control(frame, 'brake');
     const latG = Math.abs(value(frame, ['acceleration', 'x'])) / 9.80665;
@@ -45,7 +42,7 @@ export function generateTelemetryTuningRecommendations(data = []) {
     if (accelRatio >= 0.72 && spd > 25) throttleFrames.push(frame);
     if (brakeRatio >= 0.62 && spd > 25) brakeFrames.push(frame);
     if (latG >= 0.65) highLoadFrames.push(frame);
-    if (temps.some(t => t > 0)) validTempRows.push(temps);
+    if (temps.every(t => Number.isFinite(t) && t > 0)) validTempRows.push(temps);
   }
 
   const recommendations = [];
@@ -53,14 +50,17 @@ export function generateTelemetryTuningRecommendations(data = []) {
 
   const axleSlip = (pool, axle, predicate) => pool.filter(frame => {
     const wheels = axle === 'front' ? wheelValues(frame, 'tireSlipRatio').slice(0, 2) : wheelValues(frame, 'tireSlipRatio').slice(2);
-    return predicate(average(wheels));
+    return wheels.every(Number.isFinite) && predicate(average(wheels));
   });
-  const drivenSlip = axleSlip(throttleFrames, 'rear', slip => slip > 0.15);
-  if (percent(drivenSlip.length, throttleFrames.length) >= 12) {
-    recommendations.push(recommendation('power-slip', '差速器与抓地力', '重油门时驱动轮空转偏多', [
-      { key: 'diffAccel', parameter: '驱动桥差速器加速锁', delta: -5, unit: '%', direction: '降低' },
-      { key: 'rearTirePressure', parameter: '后胎压', delta: -0.1, unit: 'bar', direction: '降低' }
-    ], `全油门样本 ${throttleFrames.length} 帧，其中后轴滑移超过 15% 的占 ${percent(drivenSlip.length, throttleFrames.length)}%。`, '高'));
+  const drive = (context.driveType || '').toLowerCase() || ['fwd','rwd','awd'][frames.find(f => Number.isInteger(f.car?.drivetrainType))?.car.drivetrainType];
+  const axles = drive === 'fwd' ? ['front'] : drive === 'rwd' ? ['rear'] : drive === 'awd' ? ['front','rear'] : [];
+  for (const axle of axles) {
+    const slip = axleSlip(throttleFrames,axle,ratio => ratio > 0.15);
+    if (slip.length < 8 || percent(slip.length,throttleFrames.length) < 12) continue;
+    const label = axle === 'front' ? '前轴' : '后轴';
+    recommendations.push(recommendation('power-slip-'+axle,'差速器与抓地力',label+'重油门滑移偏高',[
+      { key: axle === 'front' ? 'frontDiffAccel' : 'rearDiffAccel', parameter:label+'差速器加速锁',delta:-5,unit:'%',direction:'试减' }
+    ], label+'滑移超过 15% 的重油门样本占 '+percent(slip.length,throttleFrames.length)+'%，建议在同一出弯段复测。','中'));
   }
 
   const frontLock = axleSlip(brakeFrames, 'front', slip => slip < -0.15);
@@ -98,9 +98,9 @@ export function generateTelemetryTuningRecommendations(data = []) {
 
   const limiterFrames = throttleFrames.filter(frame => {
     const maxRpm = Number(frame.engineMaxRpm || 0);
-    return maxRpm > 0 && Number(frame.currentEngineRpm || frame.rpm || 0) >= maxRpm * 0.985;
+    return Number.isInteger(context.gearCount) && context.gearCount > 0 && frame.controls?.gear === context.gearCount && maxRpm > 0 && Number(frame.currentEngineRpm || frame.rpm || 0) >= maxRpm * 0.985;
   });
-  if (percent(limiterFrames.length, throttleFrames.length) >= 6) {
+  if (limiterFrames.length >= 8 && percent(limiterFrames.length, throttleFrames.length) >= 6) {
     recommendations.push(recommendation('rpm-limiter', '齿比', '全油门时多次触及转速上限', [
       { key: 'finalDrive', parameter: '终传比', delta: -0.05, unit: '', direction: '降低数值（拉长）' }
     ], `全油门样本 ${throttleFrames.length} 帧，触及发动机转速上限的占 ${percent(limiterFrames.length, throttleFrames.length)}%。`, '中'));

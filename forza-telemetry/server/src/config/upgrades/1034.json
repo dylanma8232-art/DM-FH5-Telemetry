@@ -7,6 +7,8 @@
   "stockSpecs": {
     "powerHp": 255,
     "torqueNm": 304,
+    "frontWeightRatio": 0.6,
+    "enginePosition": "front",
     "massKg": 1440,
     "topSpeedKph": 267,
     "frontTireWidthMm": 215,

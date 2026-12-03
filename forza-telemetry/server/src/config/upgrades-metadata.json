@@ -3,11 +3,6 @@
   "game": "Forza Horizon 5",
   "updatedAt": "2026-07-17T09:52:24.083Z",
   "profiles": {
-    "3005": {
-      "name": "1965 Peel Trident",
-      "basePi": 100,
-      "baseDriveType": "rwd"
-    },
     "247": {
       "name": "1969 Toyota 2000GT",
       "basePi": 487,
@@ -769,8 +764,8 @@
       "baseDriveType": "rwd"
     },
     "1253": {
-      "name": "2010 Noble M600",
-      "basePi": 877,
+      "name": "2010 Mosler MT900S",
+      "basePi": 919,
       "baseDriveType": "rwd"
     },
     "1260": {
@@ -933,19 +928,24 @@
       "basePi": 828,
       "baseDriveType": "rwd"
     },
+    "1320": {
+      "name": "1971 Ford Mustang Mach 1",
+      "basePi": 546,
+      "baseDriveType": "rwd"
+    },
     "1322": {
       "name": "2011 Lamborghini Sesto Elemento",
       "basePi": 936,
       "baseDriveType": "awd"
     },
     "1323": {
-      "name": "2011 Volkswagen Scirocco R",
-      "basePi": 663,
-      "baseDriveType": "fwd"
+      "name": "2011 SUBARU WRX STI ",
+      "basePi": 668,
+      "baseDriveType": "awd"
     },
     "1328": {
-      "name": "2011 Ford F-150 SVT Raptor",
-      "basePi": 518,
+      "name": "2011 Bugatti Veyron Super Sport",
+      "basePi": 913,
       "baseDriveType": "awd"
     },
     "1329": {
@@ -1014,8 +1014,8 @@
       "baseDriveType": "rwd"
     },
     "1369": {
-      "name": "2009 Pagani Zonda Cinque Roadster",
-      "basePi": 896,
+      "name": "2009 Pagani Zonda Cinque Roadster 'Oreo Edition'",
+      "basePi": 900,
       "baseDriveType": "rwd"
     },
     "1370": {
@@ -1024,8 +1024,8 @@
       "baseDriveType": "awd"
     },
     "1372": {
-      "name": "1930 Bentley 8 Litre",
-      "basePi": 181,
+      "name": "1930 Bentley Blower 4-1/2 Litre Supercharged",
+      "basePi": 207,
       "baseDriveType": "rwd"
     },
     "1376": {
@@ -1123,15 +1123,10 @@
       "basePi": 832,
       "baseDriveType": "rwd"
     },
-    "1427": {
-      "name": "2012 Porsche 911 GT2 RS",
-      "basePi": 860,
-      "baseDriveType": "rwd"
-    },
     "1428": {
-      "name": "2012 Ascari KZ1R",
-      "basePi": 829,
-      "baseDriveType": "rwd"
+      "name": "2011 Volkswagen Scirocco R",
+      "basePi": 663,
+      "baseDriveType": "fwd"
     },
     "1429": {
       "name": "1969 Chevrolet Nova Super Sport 396",
@@ -1144,13 +1139,13 @@
       "baseDriveType": "rwd"
     },
     "1451": {
-      "name": "2012 BMW M5",
-      "basePi": 766,
+      "name": "2012 Ascari KZ1R",
+      "basePi": 829,
       "baseDriveType": "rwd"
     },
     "1459": {
-      "name": "1955 Hoonigan Chevrolet Bel Air",
-      "basePi": 621,
+      "name": "1957 Chevrolet Bel Air",
+      "basePi": 432,
       "baseDriveType": "rwd"
     },
     "1460": {
@@ -1249,8 +1244,8 @@
       "baseDriveType": "rwd"
     },
     "1539": {
-      "name": "2012 Porsche 911 GT3 RS 4.0",
-      "basePi": 825,
+      "name": "2012 Porsche 911 GT2 RS",
+      "basePi": 860,
       "baseDriveType": "rwd"
     },
     "1549": {
@@ -1264,9 +1259,9 @@
       "baseDriveType": "rwd"
     },
     "1562": {
-      "name": "2013 Renault Clio R.S. 200 EDC",
-      "basePi": 595,
-      "baseDriveType": "fwd"
+      "name": "2013 Dodge SRT Viper GTS",
+      "basePi": 813,
+      "baseDriveType": "rwd"
     },
     "1564": {
       "name": "1953 Chevrolet Corvette",
@@ -1364,8 +1359,8 @@
       "baseDriveType": "rwd"
     },
     "1627": {
-      "name": "2013 Mercedes-Benz E 63 AMG",
-      "basePi": 751,
+      "name": "2013 Mercedes-Benz G 65 AMG",
+      "basePi": 639,
       "baseDriveType": "awd"
     },
     "1651": {
@@ -1379,13 +1374,13 @@
       "baseDriveType": "rwd"
     },
     "1653": {
-      "name": "2013 Hot Wheels Baja Bone Shaker",
-      "basePi": 700,
-      "baseDriveType": "awd"
+      "name": "2013 KTM X-Bow R",
+      "basePi": 802,
+      "baseDriveType": "rwd"
     },
     "1654": {
-      "name": "2013 Ferrari LaFerrari",
-      "basePi": 934,
+      "name": "2013 Ford Shelby GT500",
+      "basePi": 756,
       "baseDriveType": "rwd"
     },
     "1655": {
@@ -1394,9 +1389,9 @@
       "baseDriveType": "rwd"
     },
     "1658": {
-      "name": "2013 McLaren P1",
-      "basePi": 928,
-      "baseDriveType": "rwd"
+      "name": "2013 Mercedes-Benz A 45 AMG",
+      "basePi": 707,
+      "baseDriveType": "awd"
     },
     "1661": {
       "name": "1986 Lancia Delta S4",
@@ -1409,8 +1404,8 @@
       "baseDriveType": "fwd"
     },
     "1667": {
-      "name": "2013 Mazda MX-5",
-      "basePi": 549,
+      "name": "2013 McLaren P1",
+      "basePi": 928,
       "baseDriveType": "rwd"
     },
     "1668": {
@@ -1419,19 +1414,19 @@
       "baseDriveType": "rwd"
     },
     "2002": {
-      "name": "2012 Pagani Huayra",
-      "basePi": 900,
-      "baseDriveType": "rwd"
-    },
-    "2003": {
       "name": "2012 Nissan GT-R Black Edition (R35)",
       "basePi": 810,
       "baseDriveType": "awd"
     },
+    "2003": {
+      "name": "2012 MINI John Cooper Works GP",
+      "basePi": 628,
+      "baseDriveType": "fwd"
+    },
     "2004": {
-      "name": "2013 Lamborghini Veneno",
-      "basePi": 910,
-      "baseDriveType": "awd"
+      "name": "2013 Mazda MX-5",
+      "basePi": 549,
+      "baseDriveType": "rwd"
     },
     "2005": {
       "name": "2009 Honda S2000 CR",
@@ -1474,14 +1469,14 @@
       "baseDriveType": "fwd"
     },
     "2021": {
-      "name": "2013 Mercedes-Benz A 45 AMG",
-      "basePi": 707,
+      "name": "2013 Mercedes-Benz E 63 AMG",
+      "basePi": 751,
       "baseDriveType": "awd"
     },
     "2022": {
-      "name": "2013 MINI X-Raid ALL4 Racing Countryman",
-      "basePi": 632,
-      "baseDriveType": "awd"
+      "name": "2013 Renault Clio R.S. 200 EDC",
+      "basePi": 595,
+      "baseDriveType": "fwd"
     },
     "2023": {
       "name": "2013 Volvo C30 Polestar",
@@ -1489,8 +1484,8 @@
       "baseDriveType": "fwd"
     },
     "2034": {
-      "name": "2013 Ferrari 458 Speciale",
-      "basePi": 865,
+      "name": "2013 Ferrari LaFerrari",
+      "basePi": 934,
       "baseDriveType": "rwd"
     },
     "2038": {
@@ -1504,9 +1499,9 @@
       "baseDriveType": "rwd"
     },
     "2042": {
-      "name": "2013 KTM X-Bow R",
-      "basePi": 802,
-      "baseDriveType": "rwd"
+      "name": "2013 Lamborghini Veneno",
+      "basePi": 910,
+      "baseDriveType": "awd"
     },
     "2049": {
       "name": "1945 Willys MB Jeep",
@@ -1534,8 +1529,8 @@
       "baseDriveType": "rwd"
     },
     "2105": {
-      "name": "2013 Dodge SRT Viper GTS Anniversary Edition",
-      "basePi": 900,
+      "name": "2013 Donkervoort D8 GTO",
+      "basePi": 814,
       "baseDriveType": "rwd"
     },
     "2108": {
@@ -1604,8 +1599,8 @@
       "baseDriveType": "awd"
     },
     "2148": {
-      "name": "2013 Mercedes-Benz G 65 AMG",
-      "basePi": 639,
+      "name": "2013 MINI X-Raid ALL4 Racing Countryman",
+      "basePi": 632,
       "baseDriveType": "awd"
     },
     "2149": {
@@ -1709,14 +1704,19 @@
       "baseDriveType": "rwd"
     },
     "2184": {
-      "name": "2013 Donkervoort D8 GTO",
-      "basePi": 814,
+      "name": "2013 Ferrari 458 Speciale",
+      "basePi": 865,
       "baseDriveType": "rwd"
     },
     "2185": {
       "name": "2015 Jaguar XFR-S",
       "basePi": 728,
       "baseDriveType": "rwd"
+    },
+    "2187": {
+      "name": "1975 Ford Bronco",
+      "basePi": 421,
+      "baseDriveType": "awd"
     },
     "2188": {
       "name": "2015 Koenigsegg One:1",
@@ -1832,6 +1832,11 @@
       "name": "1932 Ford De Luxe Five-Window Coupe",
       "basePi": 126,
       "baseDriveType": "rwd"
+    },
+    "2397": {
+      "name": "2017 Ford F-150 Raptor",
+      "basePi": 559,
+      "baseDriveType": "awd"
     },
     "2400": {
       "name": "2016 Ford Shelby GT350R",
@@ -2278,6 +2283,11 @@
       "basePi": 800,
       "baseDriveType": "awd"
     },
+    "2728": {
+      "name": "1955 Hoonigan Chevrolet Bel Air",
+      "basePi": 621,
+      "baseDriveType": "rwd"
+    },
     "2729": {
       "name": "1972 Hoonigan Chevrolet Napalm Nova",
       "basePi": 731,
@@ -2483,6 +2493,16 @@
       "basePi": 860,
       "baseDriveType": "awd"
     },
+    "2941": {
+      "name": "2011 Lamborghini Sesto Elemento Forza Edition",
+      "basePi": 998,
+      "baseDriveType": "awd"
+    },
+    "2947": {
+      "name": "2015 Mercedes-Benz #24 Tankpool24 Racing Truck Forza Edition",
+      "basePi": 800,
+      "baseDriveType": "awd"
+    },
     "2948": {
       "name": "1998 Mitsubishi FTO GP Version R",
       "basePi": 585,
@@ -2519,8 +2539,8 @@
       "baseDriveType": "rwd"
     },
     "2976": {
-      "name": "1930 Bentley Blower 4-1/2 Litre Supercharged",
-      "basePi": 207,
+      "name": "1930 Bentley 8 Litre",
+      "basePi": 181,
       "baseDriveType": "rwd"
     },
     "2979": {
@@ -2606,6 +2626,11 @@
     "3003": {
       "name": "2006 Formula Drift #43 Dodge Viper SRT10",
       "basePi": 826,
+      "baseDriveType": "rwd"
+    },
+    "3005": {
+      "name": "1965 Peel Trident",
+      "basePi": 100,
       "baseDriveType": "rwd"
     },
     "3006": {
@@ -2704,8 +2729,8 @@
       "baseDriveType": "rwd"
     },
     "3074": {
-      "name": "2018 Porsche Macan LPR Rally Raid",
-      "basePi": 637,
+      "name": "2019 Porsche Macan Turbo",
+      "basePi": 695,
       "baseDriveType": "awd"
     },
     "3078": {
@@ -2716,6 +2741,11 @@
     "3082": {
       "name": "2008 Maserati MC12 Versione Corsa",
       "basePi": 961,
+      "baseDriveType": "rwd"
+    },
+    "3085": {
+      "name": "2018 DeBerti Ford Mustang GT",
+      "basePi": 824,
       "baseDriveType": "rwd"
     },
     "3087": {
@@ -2869,8 +2899,8 @@
       "baseDriveType": "awd"
     },
     "3141": {
-      "name": "2018 Apollo Intensa Emozione",
-      "basePi": 963,
+      "name": "2018 Apollo Intensa Emozione 'Welcome Pack'",
+      "basePi": 998,
       "baseDriveType": "rwd"
     },
     "3142": {
@@ -3008,6 +3038,11 @@
       "basePi": 835,
       "baseDriveType": "rwd"
     },
+    "3187": {
+      "name": "2018 Porsche Macan LPR Rally Raid",
+      "basePi": 637,
+      "baseDriveType": "awd"
+    },
     "3188": {
       "name": "1989 Porsche #65 Rothsport Racing 911 'Desert Flyer'",
       "basePi": 694,
@@ -3114,8 +3149,8 @@
       "baseDriveType": "fwd"
     },
     "3232": {
-      "name": "2013 Ford Shelby GT500",
-      "basePi": 756,
+      "name": "2013 Formula Drift #777 Chevrolet Corvette",
+      "basePi": 848,
       "baseDriveType": "rwd"
     },
     "3235": {
@@ -3439,13 +3474,13 @@
       "baseDriveType": "awd"
     },
     "3453": {
-      "name": "2020 Audi TT RS Coupe",
-      "basePi": 765,
+      "name": "2020 Audi RS 3 Sedan",
+      "basePi": 734,
       "baseDriveType": "awd"
     },
     "3454": {
-      "name": "2020 Audi RS 3 Sedan",
-      "basePi": 734,
+      "name": "2020 Audi TT RS Coupe",
+      "basePi": 765,
       "baseDriveType": "awd"
     },
     "3457": {
@@ -3624,9 +3659,9 @@
       "baseDriveType": "awd"
     },
     "3556": {
-      "name": "2011 Bugatti Veyron Super Sport",
-      "basePi": 913,
-      "baseDriveType": "awd"
+      "name": "2011 BMW X5 M Forza Edition",
+      "basePi": 998,
+      "baseDriveType": "rwd"
     },
     "3559": {
       "name": "1953 Chevrolet Corvette Forza Edition",
@@ -3889,8 +3924,8 @@
       "baseDriveType": "rwd"
     },
     "3682": {
-      "name": "2018 Apollo Intensa Emozione 'Welcome Pack'",
-      "basePi": 998,
+      "name": "2018 Apollo Intensa Emozione",
+      "basePi": 963,
       "baseDriveType": "rwd"
     },
     "3683": {
@@ -3959,9 +3994,9 @@
       "baseDriveType": "rwd"
     },
     "3702": {
-      "name": "2013 Formula Drift #777 Chevrolet Corvette",
-      "basePi": 848,
-      "baseDriveType": "rwd"
+      "name": "2013 Hot Wheels Baja Bone Shaker",
+      "basePi": 700,
+      "baseDriveType": "awd"
     },
     "3703": {
       "name": "2000 Hot Wheels Deora II",
@@ -4129,8 +4164,8 @@
       "baseDriveType": "awd"
     },
     "3749": {
-      "name": "2013 Dodge SRT Viper GTS",
-      "basePi": 813,
+      "name": "2013 Dodge SRT Viper GTS Anniversary Edition",
+      "basePi": 900,
       "baseDriveType": "rwd"
     },
     "3753": {
@@ -4219,8 +4254,8 @@
       "baseDriveType": "rwd"
     },
     "3791": {
-      "name": "2009 Pagani Zonda Cinque Roadster 'Oreo Edition'",
-      "basePi": 900,
+      "name": "2009 Pagani Zonda Cinque Roadster",
+      "basePi": 896,
       "baseDriveType": "rwd"
     },
     "3793": {

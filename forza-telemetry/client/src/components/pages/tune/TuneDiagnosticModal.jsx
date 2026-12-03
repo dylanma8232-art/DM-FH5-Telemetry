@@ -643,7 +643,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
                         borderRadius: 6
                       }}
                     >
-                      确认写入并直接保存该方案
+                      保存为诊断试车副本
                     </button>
                   </div>
                 </div>

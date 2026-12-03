@@ -7,20 +7,22 @@
   "stockSpecs": {
     "powerHp": 276,
     "torqueNm": 294,
+    "frontWeightRatio": 0.42,
+    "enginePosition": "mid",
     "massKg": 1230,
     "topSpeedKph": 275,
     "rearTireWidthMm": 225
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
-    "drivetrain_swap": {
-      "availability": "verified_present"
-    },
     "track_width_front": {
       "availability": "verified_absent"
     },
     "track_width_rear": {
       "availability": "verified_absent"
+    },
+    "drivetrain_swap": {
+      "availability": "verified_present"
     }
   },
   "stockAspiration": "na",

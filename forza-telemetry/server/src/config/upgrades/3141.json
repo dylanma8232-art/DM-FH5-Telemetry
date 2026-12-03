@@ -1,15 +1,16 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2018 Apollo Intensa Emozione",
-  "basePi": 963,
+  "name": "2018 Apollo Intensa Emozione 'Welcome Pack'",
+  "basePi": 998,
   "baseDriveType": "rwd",
   "stockSpecs": {
-    "powerHp": 780,
-    "torqueNm": 759,
-    "massKg": 1250,
-    "topSpeedKph": 329,
-    "rearTireWidthMm": 325
+    "powerHp": 930,
+    "torqueNm": 860,
+    "frontWeightRatio": 0.45,
+    "enginePosition": "mid",
+    "massKg": 1125,
+    "topSpeedKph": 340
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
@@ -28,7 +29,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.074Z"
+      "importedAt": "2026-12-03T03:02:07.552Z"
     }
   ],
   "slots": [
@@ -70,7 +71,7 @@
               "added": "Series 18"
             }
           ],
-          "piEstimate": -1,
+          "piEstimate": -7,
           "performanceScore": 0
         },
         {
@@ -90,8 +91,8 @@
               "added": "Series 0"
             }
           ],
-          "piEstimate": 3,
-          "performanceScore": 70
+          "piEstimate": -3,
+          "performanceScore": 0
         }
       ]
     },

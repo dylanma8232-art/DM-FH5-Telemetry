@@ -1,26 +1,29 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2012 Ascari KZ1R",
-  "basePi": 829,
-  "baseDriveType": "rwd",
+  "name": "2011 Volkswagen Scirocco R",
+  "basePi": 663,
+  "baseDriveType": "fwd",
   "stockSpecs": {
-    "powerHp": 520,
-    "torqueNm": 540,
-    "massKg": 1350,
-    "topSpeedKph": 349,
-    "rearTireWidthMm": 335
+    "powerHp": 261,
+    "torqueNm": 350,
+    "frontWeightRatio": 0.65,
+    "enginePosition": "front",
+    "massKg": 1344,
+    "topSpeedKph": 259,
+    "frontTireWidthMm": 235,
+    "rearTireWidthMm": 235
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
     "track_width_front": {
-      "availability": "source_explicit"
+      "availability": "verified_absent"
     },
     "track_width_rear": {
-      "availability": "source_explicit"
+      "availability": "verified_absent"
     }
   },
-  "stockAspiration": "na",
+  "stockAspiration": "t",
   "stockAdjustableAeroFront": false,
   "stockAdjustableAeroRear": false,
   "gameVersion": "FH5 Series 24（公开表）",
@@ -28,7 +31,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.074Z"
+      "importedAt": "2026-12-03T03:02:07.560Z"
     }
   ],
   "slots": [
@@ -45,100 +48,43 @@
           "piEstimate": 0
         },
         {
-          "id": "engine_750",
-          "label": "Racing V12 或 2.1L I4T，待核验",
-          "sourceValue": "750",
-          "engineName": null,
-          "engineNameStatus": "ambiguous",
+          "id": "engine_300",
+          "label": "1.6L I4 - Turbo Rally · 300 马力",
+          "sourceValue": "300",
+          "engineName": "1.6L I4 - Turbo Rally",
+          "engineNameStatus": "power_unique",
           "engineCandidates": [
             {
-              "name": "Racing V12",
-              "sourceVehicle": "Ferrari F50 GT",
-              "powerHp": 750,
-              "torqueLbFt": 383,
-              "aspiration": "na",
-              "priceCredits": 50000,
-              "added": "Series 0"
-            },
-            {
-              "name": "2.1L I4T",
-              "sourceVehicle": "Hoonigan Ford RS200 Evolution",
-              "powerHp": 750,
-              "torqueLbFt": 590,
+              "name": "1.6L I4 - Turbo Rally",
+              "sourceVehicle": null,
+              "powerHp": 300,
+              "torqueLbFt": 332,
               "aspiration": "1t",
-              "priceCredits": 50000,
-              "added": "Series 18"
+              "priceCredits": 28000,
+              "added": "Series 0"
             }
           ],
-          "piEstimate": 9,
-          "performanceScore": 230
+          "piEstimate": 2,
+          "performanceScore": 39
         }
       ]
     },
     {
-      "id": "aspiration_swap",
-      "label": "增压方式置换",
-      "group": "置换",
-      "scope": "vehicle_specific",
-      "tierSystem": false,
-      "replaceCommonOptions": true,
-      "options": [
-        {
-          "id": "stock",
-          "label": "保持原厂增压方式",
-          "piEstimate": 0
-        },
-        {
-          "id": "aspiration_tt",
-          "label": "双涡轮增压",
-          "sourceValue": "TT"
-        },
-        {
-          "id": "aspiration_cs",
-          "label": "离心式机械增压",
-          "sourceValue": "CS"
-        }
-      ]
-    },
-    {
-      "id": "front_aero",
-      "label": "前部空气动力学",
+      "id": "appearance_options",
+      "label": "外观改装",
       "group": "车辆专属",
       "scope": "vehicle_specific",
-      "replaceCommonOptions": true,
       "options": [
         {
           "id": "stock",
-          "label": "原厂前部",
+          "label": "原厂外观",
           "piEstimate": 0
         },
         {
-          "id": "adjustable",
-          "label": "可调前部件",
-          "sourceValue": "Forza",
-          "adjustable": true,
-          "confidence": "source_explicit"
-        }
-      ]
-    },
-    {
-      "id": "rear_aero",
-      "label": "尾翼",
-      "group": "车辆专属",
-      "scope": "vehicle_specific",
-      "replaceCommonOptions": true,
-      "options": [
-        {
-          "id": "stock",
-          "label": "原厂尾翼",
-          "piEstimate": 0
-        },
-        {
-          "id": "adjustable",
-          "label": "可调尾翼",
-          "sourceValue": "Forza",
-          "adjustable": true,
-          "confidence": "source_explicit"
+          "id": "listed_appearance",
+          "label": "已知有外观选项，细项待核验",
+          "sourceValue": "Aftermarket",
+          "confidence": "category_only"
         }
       ]
     }

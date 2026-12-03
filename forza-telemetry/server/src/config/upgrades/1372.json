@@ -1,15 +1,16 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "1930 Bentley 8 Litre",
-  "basePi": 181,
+  "name": "1930 Bentley Blower 4-1/2 Litre Supercharged",
+  "basePi": 207,
   "baseDriveType": "rwd",
   "stockSpecs": {
-    "powerHp": 220,
-    "torqueNm": 519,
-    "massKg": 2540,
-    "topSpeedKph": 166,
-    "rearTireWidthMm": 175
+    "powerHp": 175,
+    "torqueNm": 420,
+    "frontWeightRatio": 0.56,
+    "enginePosition": "front",
+    "massKg": 1994,
+    "topSpeedKph": 167
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
@@ -17,10 +18,10 @@
       "availability": "verified_absent"
     },
     "track_width_rear": {
-      "availability": "source_explicit"
+      "availability": "verified_absent"
     }
   },
-  "stockAspiration": "na",
+  "stockAspiration": "pds",
   "stockAdjustableAeroFront": false,
   "stockAdjustableAeroRear": false,
   "gameVersion": "FH5 Series 24（公开表）",
@@ -28,7 +29,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.075Z"
+      "importedAt": "2026-12-03T03:02:07.552Z"
     }
   ],
   "slots": [
@@ -61,8 +62,8 @@
               "added": "Series 0"
             }
           ],
-          "piEstimate": 4,
-          "performanceScore": 101
+          "piEstimate": 6,
+          "performanceScore": 146
         },
         {
           "id": "engine_510",
@@ -81,8 +82,8 @@
               "added": "Series 0"
             }
           ],
-          "piEstimate": 12,
-          "performanceScore": 290
+          "piEstimate": 13,
+          "performanceScore": 335
         },
         {
           "id": "engine_602",
@@ -101,8 +102,8 @@
               "added": "Series 0"
             }
           ],
-          "piEstimate": 15,
-          "performanceScore": 382
+          "piEstimate": 17,
+          "performanceScore": 427
         },
         {
           "id": "engine_805",
@@ -121,13 +122,13 @@
               "added": "Series 0"
             }
           ],
-          "piEstimate": 23,
-          "performanceScore": 585
+          "piEstimate": 25,
+          "performanceScore": 630
         },
         {
-          "id": "engine_700v",
+          "id": "engine_700",
           "label": "6.0L W12TT 或 6.5L V12，待核验",
-          "sourceValue": "700V",
+          "sourceValue": "700",
           "engineName": null,
           "engineNameStatus": "ambiguous",
           "engineCandidates": [
@@ -150,28 +151,8 @@
               "added": "Series 0"
             }
           ],
-          "piEstimate": 19,
-          "performanceScore": 480
-        },
-        {
-          "id": "engine_800",
-          "label": "7.7L V12 · 800 马力",
-          "sourceValue": "800",
-          "engineName": "7.7L V12",
-          "engineNameStatus": "power_unique",
-          "engineCandidates": [
-            {
-              "name": "7.7L V12",
-              "sourceVehicle": "TVR Cerbera Speed 12",
-              "powerHp": 800,
-              "torqueLbFt": 649,
-              "aspiration": "na",
-              "priceCredits": 50000,
-              "added": "Series 0"
-            }
-          ],
-          "piEstimate": 23,
-          "performanceScore": 580
+          "piEstimate": 21,
+          "performanceScore": 525
         }
       ]
     },
@@ -189,51 +170,28 @@
           "piEstimate": 0
         },
         {
-          "id": "aspiration_pds",
-          "label": "机械增压",
-          "sourceValue": "PDS"
+          "id": "aspiration_tt",
+          "label": "双涡轮增压",
+          "sourceValue": "TT"
         }
       ]
     },
     {
-      "id": "front_aero",
-      "label": "前部空气动力学",
+      "id": "appearance_options",
+      "label": "外观改装",
       "group": "车辆专属",
       "scope": "vehicle_specific",
-      "replaceCommonOptions": true,
       "options": [
         {
           "id": "stock",
-          "label": "原厂前部",
+          "label": "原厂外观",
           "piEstimate": 0
         },
         {
-          "id": "adjustable",
-          "label": "可调前部件",
-          "sourceValue": "Forza",
-          "adjustable": true,
-          "confidence": "source_explicit"
-        }
-      ]
-    },
-    {
-      "id": "rear_aero",
-      "label": "尾翼",
-      "group": "车辆专属",
-      "scope": "vehicle_specific",
-      "replaceCommonOptions": true,
-      "options": [
-        {
-          "id": "stock",
-          "label": "原厂尾翼",
-          "piEstimate": 0
-        },
-        {
-          "id": "adjustable",
-          "label": "可调尾翼",
-          "sourceValue": "Forza",
-          "adjustable": true,
-          "confidence": "source_explicit"
+          "id": "listed_appearance",
+          "label": "已知有外观选项，细项待核验",
+          "sourceValue": "hood straps",
+          "confidence": "category_only"
         }
       ]
     }

@@ -7,26 +7,35 @@
   "stockSpecs": {
     "powerHp": 277,
     "torqueNm": 329,
+    "frontWeightRatio": 0.44,
+    "enginePosition": "mid",
     "massKg": 1300,
     "topSpeedKph": 263,
     "rearTireWidthMm": 225
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
-    "weight_reduction": {
-      "allowedOptions": ["sport", "race"]
-    },
-    "transmission": {
-      "allowedOptions": ["race_6"]
-    },
-    "driveline": {
-      "allowedOptions": ["race"]
-    },
     "track_width_front": {
       "availability": "source_explicit"
     },
     "track_width_rear": {
       "availability": "source_explicit"
+    },
+    "weight_reduction": {
+      "allowedOptions": [
+        "sport",
+        "race"
+      ]
+    },
+    "transmission": {
+      "allowedOptions": [
+        "race_6"
+      ]
+    },
+    "driveline": {
+      "allowedOptions": [
+        "race"
+      ]
     }
   },
   "stockAspiration": "na",

@@ -7,7 +7,7 @@ export const saveTuneSchema = z.object({
   description: z.string().optional().default(''),
   tags: z.array(z.string()).optional().default([]),
   carOrdinal: z.any().nullable().optional(),
-  generationMode: z.enum(['ai', 'manual', 'assisted']).optional().default('manual'),
+  generationMode: z.enum(['ai', 'manual', 'assisted', 'local']).optional().default('manual'),
   raceType: z.string().nullable().optional(),
   segmentType: z.string().nullable().optional(),
   driveType: z.enum(['fwd', 'rwd', 'awd']).nullable().optional(),

@@ -698,7 +698,7 @@ router.get('/:sessionId/tuning-recommendations', asyncHandler(async (req, res) =
   if (!session) return res.status(404).json({ error: '未找到比赛记录。' });
   const frames = selectReviewFrames(session.data || [], req.query);
   if (req.query.lapNum != null && !frames.length) return res.status(422).json({error:'所选圈或区间没有遥测样本'});
-  const result = generateTelemetryTuningRecommendations(frames);
+  const result = generateTelemetryTuningRecommendations(frames, {driveType:session.vehicle?.drivetrain || session.tuneSnapshot?.driveType, gearCount:Number(session.tuneSnapshot?.tuningCapabilities?.gearCount || session.tuneSnapshot?.drivetrain?.gearCount)});
   if (req.query.lapNum != null) result.summary = '第 ' + (Number(req.query.lapNum)+1) + ' 圈' + (req.query.start != null ? '，' + req.query.start + ' 至 ' + req.query.end + ' 秒' : '') + ' · ' + result.summary;
   setToCache(cacheKey, result);
   res.json(result);

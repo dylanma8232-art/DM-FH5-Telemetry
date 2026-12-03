@@ -1,24 +1,21 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2013 MINI X-Raid ALL4 Racing Countryman",
-  "basePi": 632,
-  "baseDriveType": "awd",
+  "name": "2013 Renault Clio R.S. 200 EDC",
+  "basePi": 595,
+  "baseDriveType": "fwd",
   "stockSpecs": {
-    "powerHp": 307,
-    "torqueNm": 700,
-    "massKg": 1950,
-    "topSpeedKph": 153,
-    "rearTireWidthMm": 245
+    "powerHp": 197,
+    "torqueNm": 240,
+    "frontWeightRatio": 0.65,
+    "enginePosition": "front",
+    "massKg": 1218,
+    "topSpeedKph": 226,
+    "frontTireWidthMm": 205,
+    "rearTireWidthMm": 205
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
-    "front_aero": {
-      "availability": "verified_absent"
-    },
-    "rear_aero": {
-      "availability": "verified_absent"
-    },
     "track_width_front": {
       "availability": "verified_absent"
     },
@@ -26,7 +23,7 @@
       "availability": "verified_absent"
     }
   },
-  "stockAspiration": "tt",
+  "stockAspiration": "t",
   "stockAdjustableAeroFront": false,
   "stockAdjustableAeroRear": false,
   "gameVersion": "FH5 Series 24（公开表）",
@@ -34,7 +31,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.079Z"
+      "importedAt": "2026-12-03T03:02:07.560Z"
     }
   ],
   "slots": [
@@ -51,64 +48,66 @@
           "piEstimate": 0
         },
         {
-          "id": "engine_510",
-          "label": "6.2L V8 · 510 马力",
-          "sourceValue": "510",
-          "engineName": "6.2L V8",
+          "id": "engine_300",
+          "label": "1.6L I4 - Turbo Rally · 300 马力",
+          "sourceValue": "300",
+          "engineName": "1.6L I4 - Turbo Rally",
           "engineNameStatus": "power_unique",
           "engineCandidates": [
             {
-              "name": "6.2L V8",
-              "sourceVehicle": "Mercedes-Benz C 63 AMG Coupé Black Series",
-              "powerHp": 510,
-              "torqueLbFt": 457,
-              "aspiration": "na",
-              "priceCredits": 25000,
-              "added": "Series 0"
-            }
-          ],
-          "piEstimate": 8,
-          "performanceScore": 203
-        },
-        {
-          "id": "engine_805",
-          "label": "Racing 3.0L I6T · 805 马力",
-          "sourceValue": "805",
-          "engineName": "Racing 3.0L I6T",
-          "engineNameStatus": "power_unique",
-          "engineCandidates": [
-            {
-              "name": "Racing 3.0L I6T",
+              "name": "1.6L I4 - Turbo Rally",
               "sourceVehicle": null,
-              "powerHp": 805,
-              "torqueLbFt": 571,
+              "powerHp": 300,
+              "torqueLbFt": 332,
               "aspiration": "1t",
-              "priceCredits": 40000,
+              "priceCredits": 28000,
               "added": "Series 0"
             }
           ],
-          "piEstimate": 20,
-          "performanceScore": 498
+          "piEstimate": 4,
+          "performanceScore": 103
+        }
+      ]
+    },
+    {
+      "id": "front_aero",
+      "label": "前部空气动力学",
+      "group": "车辆专属",
+      "scope": "vehicle_specific",
+      "replaceCommonOptions": true,
+      "options": [
+        {
+          "id": "stock",
+          "label": "原厂前部",
+          "piEstimate": 0
         },
         {
-          "id": "engine_850",
-          "label": "Racing 7.2L V8 · 850 马力",
-          "sourceValue": "850",
-          "engineName": "Racing 7.2L V8",
-          "engineNameStatus": "power_unique",
-          "engineCandidates": [
-            {
-              "name": "Racing 7.2L V8",
-              "sourceVehicle": "RJ Pro 2 Truck",
-              "powerHp": 850,
-              "torqueLbFt": 640,
-              "aspiration": "na",
-              "priceCredits": 50000,
-              "added": "Series 0"
-            }
-          ],
-          "piEstimate": 22,
-          "performanceScore": 543
+          "id": "adjustable",
+          "label": "可调前部件",
+          "sourceValue": "Forza",
+          "adjustable": true,
+          "confidence": "source_explicit"
+        }
+      ]
+    },
+    {
+      "id": "rear_aero",
+      "label": "尾翼",
+      "group": "车辆专属",
+      "scope": "vehicle_specific",
+      "replaceCommonOptions": true,
+      "options": [
+        {
+          "id": "stock",
+          "label": "原厂尾翼",
+          "piEstimate": 0
+        },
+        {
+          "id": "adjustable",
+          "label": "可调尾翼",
+          "sourceValue": "Forza",
+          "adjustable": true,
+          "confidence": "source_explicit"
         }
       ]
     }

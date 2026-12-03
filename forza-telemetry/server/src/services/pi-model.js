@@ -384,14 +384,15 @@ export function predictBuildPi(profile, selections, slots, ignoreBias = false) {
     return optionId !== 'stock';
   });
   if (!hasNonStockSelection) {
+    const margin = Number.isInteger(profile.basePi) && profile.basePi >= 100 && profile.basePi <= 999 && profile.name ? 0 : (stock.usedPriors ? 7 : 0);
     const coverage = Math.round((stock.knownFields / 6) * 100);
     return {
       totalPi: basePi,
-      minPi: clamp(basePi - (stock.usedPriors ? 7 : 0), 100, 999),
-      maxPi: clamp(basePi + (stock.usedPriors ? 7 : 0), 100, 999),
+      minPi: clamp(basePi - margin, 100, 999),
+      maxPi: clamp(basePi + margin, 100, 999),
       deltaFromStock: 0,
       featureCoverage: coverage,
-      uncertainty: stock.usedPriors ? 7 : 0,
+      uncertainty: margin,
       modelVersion: 'formula-v1',
       usedPriors: stock.usedPriors
     };

@@ -70,6 +70,7 @@ export const api = {
       const params = new URLSearchParams(query).toString();
       return get(`${P.vehicleUpgrades(id)}${params ? '?' + params : ''}`);
     },
+    saveGameRange: (id, body) => put(P.vehicleUpgrades(id) + '/range', body),
     autoSolve: (id, body) => post(`${P.vehicleUpgrades(id)}/solve`, body),
     // 大模型驱动改装：后端只允许模型在已解析的合法配件 ID 中选择，返回结果仍需本地 PI 校验
     aiSolve: (id, body) => post(`${P.vehicleUpgrades(id)}/ai-solve`, body),
@@ -83,6 +84,7 @@ export const api = {
     update: (id, data) => put(P.tune(id), data),
     delete: (id) => del(P.tune(id)),
     aiDiagnose: (id, body) => post(`${P.tune(id)}/ai-diagnosis`, body),
+    personalBaselines: query => get('/api/tunes/personal-baselines?' + new URLSearchParams(query)),
     compare: (query = {}) => {
       const params = new URLSearchParams(query).toString();
       return get(`/api/tunes/compare${params ? '?' + params : ''}`);

@@ -1,16 +1,17 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2013 Renault Clio R.S. 200 EDC",
-  "basePi": 595,
-  "baseDriveType": "fwd",
+  "name": "2013 Dodge SRT Viper GTS",
+  "basePi": 813,
+  "baseDriveType": "rwd",
   "stockSpecs": {
-    "powerHp": 197,
-    "torqueNm": 240,
-    "massKg": 1218,
-    "topSpeedKph": 226,
-    "frontTireWidthMm": 205,
-    "rearTireWidthMm": 205
+    "powerHp": 640,
+    "torqueNm": 813,
+    "frontWeightRatio": 0.49,
+    "enginePosition": "front",
+    "massKg": 1495,
+    "topSpeedKph": 335,
+    "rearTireWidthMm": 355
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
@@ -21,7 +22,7 @@
       "availability": "verified_absent"
     }
   },
-  "stockAspiration": "t",
+  "stockAspiration": "na",
   "stockAdjustableAeroFront": false,
   "stockAdjustableAeroRear": false,
   "gameVersion": "FH5 Series 24（公开表）",
@@ -29,7 +30,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.081Z"
+      "importedAt": "2026-12-03T03:02:07.553Z"
     }
   ],
   "slots": [
@@ -46,24 +47,54 @@
           "piEstimate": 0
         },
         {
-          "id": "engine_300",
-          "label": "1.6L I4 - Turbo Rally · 300 马力",
-          "sourceValue": "300",
-          "engineName": "1.6L I4 - Turbo Rally",
+          "id": "engine_800",
+          "label": "7.7L V12 · 800 马力",
+          "sourceValue": "800",
+          "engineName": "7.7L V12",
           "engineNameStatus": "power_unique",
           "engineCandidates": [
             {
-              "name": "1.6L I4 - Turbo Rally",
-              "sourceVehicle": null,
-              "powerHp": 300,
-              "torqueLbFt": 332,
-              "aspiration": "1t",
-              "priceCredits": 28000,
+              "name": "7.7L V12",
+              "sourceVehicle": "TVR Cerbera Speed 12",
+              "powerHp": 800,
+              "torqueLbFt": 649,
+              "aspiration": "na",
+              "priceCredits": 50000,
               "added": "Series 0"
             }
           ],
-          "piEstimate": 4,
-          "performanceScore": 103
+          "piEstimate": 6,
+          "performanceScore": 160
+        }
+      ]
+    },
+    {
+      "id": "aspiration_swap",
+      "label": "增压方式置换",
+      "group": "置换",
+      "scope": "vehicle_specific",
+      "tierSystem": false,
+      "replaceCommonOptions": true,
+      "options": [
+        {
+          "id": "stock",
+          "label": "保持原厂增压方式",
+          "piEstimate": 0
+        },
+        {
+          "id": "aspiration_tt",
+          "label": "双涡轮增压",
+          "sourceValue": "TT"
+        },
+        {
+          "id": "aspiration_pds",
+          "label": "机械增压",
+          "sourceValue": "PDS"
+        },
+        {
+          "id": "aspiration_cs",
+          "label": "离心式机械增压",
+          "sourceValue": "CS"
         }
       ]
     },

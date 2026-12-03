@@ -32,6 +32,8 @@ function initDb() {
       );
       CREATE INDEX IF NOT EXISTS idx_sessions_detail_updated ON sessions_detail(updated_at);
 
+      CREATE TABLE IF NOT EXISTS game_tune_ranges (scope TEXT, parameter TEXT, min REAL NOT NULL, max REAL NOT NULL, step REAL NOT NULL, PRIMARY KEY(scope, parameter));
+      CREATE TABLE IF NOT EXISTS game_tune_range_history (scope TEXT, parameter TEXT, min REAL, max REAL, step REAL, replaced_at TEXT);
       CREATE TABLE IF NOT EXISTS vehicle_pi_calibrations (
         vehicle_id TEXT,
         slot_id TEXT,
@@ -122,6 +124,14 @@ export const sqliteDb = {
       console.error(`[sqliteDb] 获取 ${vehicleId} 校准数据失败:`, e.message);
       return [];
     }
+  },
+  readGameRanges: scope => db?.prepare('SELECT parameter,min,max,step FROM game_tune_ranges WHERE scope=?').all(scope) || [],
+  writeGameRange: (scope, parameter, {min,max,step}) => {
+    if (!db) throw new Error('游戏范围数据库不可用');
+    db.transaction(() => {
+      db.prepare('INSERT INTO game_tune_range_history SELECT scope,parameter,min,max,step,? FROM game_tune_ranges WHERE scope=? AND parameter=? AND (min!=? OR max!=? OR step!=?)').run(new Date().toISOString(),scope,parameter,min,max,step);
+      db.prepare('INSERT OR REPLACE INTO game_tune_ranges VALUES (?,?,?,?,?)').run(scope,parameter,min,max,step);
+    })();
   },
   savePiObservation: ({ vehicleId, signature, confirmedPi, estimatedPi, source = '玩家游戏内实测' }) => {
     if (!db) return;

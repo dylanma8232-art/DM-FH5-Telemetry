@@ -7,6 +7,8 @@
   "stockSpecs": {
     "powerHp": 1479,
     "torqueNm": 1600,
+    "frontWeightRatio": 0.52,
+    "enginePosition": "mid",
     "massKg": 1995,
     "topSpeedKph": 438,
     "rearTireWidthMm": 355

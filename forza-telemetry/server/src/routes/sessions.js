@@ -1,3 +1,4 @@
+import { generateTelemetryTuningRecommendations } from '../services/physics/telemetry-tuning-recommendations.js';
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { stateManager } from '../services/state-manager.js';
 import { loadSession } from '../storage/session-db.js';
@@ -250,7 +251,12 @@ router.put('/sessions/:id/review-plan', express.json(), asyncHandler(async (req,
     if (!tune || car == null || String(tune.vehicleId ?? tune.carOrdinal) !== String(car)) return res.status(400).json({error:'请选择这辆车的调校方案'});
     snapshot = {...tune,id:tuneId,confirmedAt:new Date().toISOString()};
   }
-  writeSummaryByFileNameSync(id+'_summary.json', {...summary, reviewPlan:plan, tuneSnapshot:snapshot, tuneId});
+  let drivingEvidence = summary.drivingEvidence;
+  if (snapshot && (!drivingEvidence || snapshot !== summary.tuneSnapshot)) {
+    const data = loadSession(id,stateManager.tracks)?.data || [];
+    drivingEvidence = generateTelemetryTuningRecommendations(data, {driveType:summary.vehicle?.drivetrain || snapshot.driveType,gearCount:Number(snapshot.tuningCapabilities?.gearCount || snapshot.drivetrain?.gearCount)}).recommendations;
+  }
+  writeSummaryByFileNameSync(id+'_summary.json', {...summary, reviewPlan:plan, tuneSnapshot:snapshot, tuneId, drivingEvidence});
   invalidateAnalysisCache(id);
   cachedSessionsList = null;
   stateManager.setLeaderboardCache(null);

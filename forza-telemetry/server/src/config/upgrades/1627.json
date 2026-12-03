@@ -1,15 +1,17 @@
 {
   "status": "partial",
   "piStatus": "formula_v1",
-  "name": "2013 Mercedes-Benz E 63 AMG",
-  "basePi": 751,
+  "name": "2013 Mercedes-Benz G 65 AMG",
+  "basePi": 639,
   "baseDriveType": "awd",
   "stockSpecs": {
-    "powerHp": 577,
-    "torqueNm": 800,
-    "massKg": 1940,
-    "topSpeedKph": 340,
-    "rearTireWidthMm": 285
+    "powerHp": 603,
+    "torqueNm": 999,
+    "frontWeightRatio": 0.55,
+    "enginePosition": "front",
+    "massKg": 2580,
+    "topSpeedKph": 265,
+    "rearTireWidthMm": 275
   },
   "commonTemplate": "combustion_road",
   "commonSlotOverrides": {
@@ -28,7 +30,7 @@
     {
       "type": "公开车辆表",
       "url": "https://www.manteomax.com/",
-      "importedAt": "2026-07-17T09:52:24.079Z"
+      "importedAt": "2026-12-03T03:02:07.557Z"
     }
   ],
   "slots": [
@@ -45,66 +47,63 @@
           "piEstimate": 0
         },
         {
-          "id": "engine_602",
-          "label": "5.2L V10 · 602 马力",
-          "sourceValue": "602",
-          "engineName": "5.2L V10",
+          "id": "engine_850",
+          "label": "Racing 7.2L V8 · 850 马力",
+          "sourceValue": "850",
+          "engineName": "Racing 7.2L V8",
           "engineNameStatus": "power_unique",
           "engineCandidates": [
             {
-              "name": "5.2L V10",
-              "sourceVehicle": "Lamborghini Huracán LP 610-4",
-              "powerHp": 602,
-              "torqueLbFt": 413,
+              "name": "Racing 7.2L V8",
+              "sourceVehicle": "RJ Pro 2 Truck",
+              "powerHp": 850,
+              "torqueLbFt": 640,
               "aspiration": "na",
-              "priceCredits": 40000,
+              "priceCredits": 50000,
               "added": "Series 0"
             }
           ],
-          "piEstimate": 1,
-          "performanceScore": 25
+          "piEstimate": 10,
+          "performanceScore": 247
+        },
+        {
+          "id": "engine_1750",
+          "label": "7.4L V8TT · 1750 马力",
+          "sourceValue": "1750",
+          "engineName": "7.4L V8TT",
+          "engineNameStatus": "power_unique",
+          "engineCandidates": [
+            {
+              "name": "7.4L V8TT",
+              "sourceVehicle": "Funco Motorsports F9",
+              "powerHp": 1750,
+              "torqueLbFt": 1475,
+              "aspiration": "2t",
+              "priceCredits": 75000,
+              "added": "Series 0"
+            }
+          ],
+          "piEstimate": 46,
+          "performanceScore": 1147
         }
       ]
     },
     {
-      "id": "front_aero",
-      "label": "前部空气动力学",
+      "id": "upgrade_preset",
+      "label": "升级预设",
       "group": "车辆专属",
       "scope": "vehicle_specific",
-      "replaceCommonOptions": true,
       "options": [
         {
           "id": "stock",
-          "label": "原厂前部",
+          "label": "不使用预设",
           "piEstimate": 0
         },
         {
-          "id": "adjustable",
-          "label": "可调前部件",
-          "sourceValue": "Forza",
-          "adjustable": true,
-          "confidence": "source_explicit"
-        }
-      ]
-    },
-    {
-      "id": "rear_aero",
-      "label": "尾翼",
-      "group": "车辆专属",
-      "scope": "vehicle_specific",
-      "replaceCommonOptions": true,
-      "options": [
-        {
-          "id": "stock",
-          "label": "原厂尾翼",
-          "piEstimate": 0
-        },
-        {
-          "id": "adjustable",
-          "label": "可调尾翼",
-          "sourceValue": "Forza",
-          "adjustable": true,
-          "confidence": "source_explicit"
+          "id": "listed_preset",
+          "label": "可用升级预设",
+          "sourceValue": "Preset / Offroad",
+          "confidence": "category_only"
         }
       ]
     }

@@ -9,7 +9,7 @@ export function useTuneUpgrade({
   setUpgradeShop,
   draftVersionRef,
   dirtyParamsRef,
-  onAiApplied
+  onPlanApplied
 }) {
   const [autoUpgradeLoading, setAutoUpgradeLoading] = useState(false)
   const [aiUpgradeLoading, setAiUpgradeLoading] = useState(false)
@@ -52,7 +52,7 @@ export function useTuneUpgrade({
       if (draftVersion !== draftVersionRef.current) return { ok: false, error: '' }
       if (aiResult.withinTarget !== true) throw new Error('方案超出目标 PI。')
       if (!await applyUpgradePlan(aiResult, { driveType: aiDriveType, raceType: aiRaceType, segmentType, draftVersion })) return { ok: false, error: '' }
-      onAiApplied()
+      onPlanApplied('ai')
       setAiUpgradeReason(aiResult.aiReason || '')
       return { ok: true, reason: aiResult.aiReason || '', prediction: aiResult.prediction }
     } catch (e) {
@@ -76,21 +76,24 @@ export function useTuneUpgrade({
       // 配件选择由可复现的约束求解器完成；它只使用已验证的车辆档案和 PI 模型。
       // 大模型不参与离散配件决策，避免不可复现或编造游戏内不存在的选项。
       const autoResult = await api.vehicles.autoSolve(formData.vehicleId, {
-        parts: formData.parts || {}, targetPi,
+        parts: formData.parts || {}, targetPi, confirmedOnly:true,
         raceType: raceType || aiRaceType,
         segmentType: selectedSegmentType || segmentType,
         driveType: preferredDriveType || aiDriveType
       })
       if (draftVersion !== draftVersionRef.current) return false
       if (autoResult.withinTarget === false) {
-        throw new Error(`当前车辆在目标 ${targetPi} PI 内没有可行方案，求解器返回 ${autoResult.prediction?.totalPi ?? '未知'} PI，未应用该方案。`)
+        throw new Error(`当前车辆在目标 ${targetPi} PI 内无法确认达标，预测上界为 ${autoResult.prediction?.maxPi ?? '未知'} PI，未应用该方案。`)
       }
-      return await applyUpgradePlan(autoResult, {
+      if (!autoResult.added?.length) throw new Error('当前构型和目标 PI 下没有可确认的新配件。可以按已有配件生成参数。')
+      const applied = await applyUpgradePlan(autoResult, {
         draftVersion,
         driveType: preferredDriveType || aiDriveType,
         raceType: raceType || aiRaceType,
         segmentType: selectedSegmentType || segmentType
       })
+      if (applied) onPlanApplied('local')
+      return applied
     } catch (e) { /* 一键升级失败 */
       if (draftVersion !== draftVersionRef.current) return false
       alert('一键升级失败: ' + e.message)
@@ -138,7 +141,9 @@ export function getInitialParameterRecommendations(resolvedShop = {}, raceType =
   const gearCount = Math.max(0, ...gears) || 6;
 
   // 检查是否为中置 MR 或后置 RR 引擎 / 后配重车型 (前轴配重 < 48%)
-  const isRearOrMidEngine = weightRatio < 0.48 || (specs.enginePos && (specs.enginePos === 'MR' || specs.enginePos === 'RR'));
+  const isRearOrMidEngine = specs.enginePosition
+    ? ['mid', 'rear'].includes(specs.enginePosition)
+    : weightRatio < 0.48 || ['MR', 'RR'].includes(specs.enginePos);
 
   const hasWidebody = (resolvedShop.effectiveSelections?.widebody?.optionId === 'listed_widebody') ||
                       (resolvedShop.parts?.widebody?.optionId === 'listed_widebody');
@@ -268,7 +273,7 @@ export function getInitialParameterRecommendations(resolvedShop = {}, raceType =
   for (const [id, rawVal] of Object.entries(baseValues)) {
     // 推荐值只能覆盖服务端明确确认可调的项目。能力清单模式下，未勾选
     // 的模块不会出现在 paramMap 中，因此不得写入表单，即使本地存在通用默认值。
-    if (!paramMap[id]) continue;
+    if (!paramMap[id] || paramMap[id].rangeConfidence === 'vehicle_specific_unknown') continue;
 
     let val = rawVal;
     const param = paramMap[id];
@@ -301,9 +306,7 @@ export function getInitialParameterRecommendations(resolvedShop = {}, raceType =
         const step = Number(param.range.step);
         if (step > 0) {
           const steps = Math.round((val - min) / step);
-          const isGearing = id === 'final_drive' || id.startsWith('gear_');
-          const precision = isGearing ? 2 : 1;
-          val = Number((min + steps * step).toFixed(precision));
+          val = Number((min + Math.min(steps, Math.floor((max-min)/step + 1e-8)) * step).toFixed(8));
         } else {
           const isGearing = id === 'final_drive' || id.startsWith('gear_');
           val = Number(val.toFixed(isGearing ? 2 : 1));
@@ -311,12 +314,6 @@ export function getInitialParameterRecommendations(resolvedShop = {}, raceType =
       }
     }
 
-    if (param.rangeConfidence === 'vehicle_specific_unknown' && param.range) {
-      // 通用滑块仅约束可输入值，不能用区间中点代替车型的起步估算。
-      const { min, max, step } = param.range;
-      if (step > 0) val = min + Math.round((val - min) / step) * step;
-      val = Number(Math.min(max, Math.max(min, val)).toFixed(6));
-    }
     if (id.startsWith('tire_') || id === 'caster_front') {
       const field = id.replace('tire_', '');
       tires[field === 'pressure_front' ? 'frontPressure' : field === 'pressure_rear' ? 'rearPressure' : field === 'camber_front' ? 'frontCamber' : field === 'camber_rear' ? 'rearCamber' : field === 'toe_front' ? 'frontToe' : field === 'toe_rear' ? 'rearToe' : 'frontCaster'] = val;
