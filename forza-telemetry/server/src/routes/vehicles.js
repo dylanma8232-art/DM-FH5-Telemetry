@@ -138,6 +138,34 @@ router.put('/:id/upgrades/range', express.json(), (req,res) => {
   res.json({parameter,range,rangeConfidence:'player_confirmed'});
 });
 
+router.get('/:id/upgrades/verification-template', (req,res) => {
+  const vehicleId = String(req.params.id), profile = loadSingleUpgradeProfile(vehicleId);
+  if (!profile) return res.status(404).json({error:'该车辆没有改装档案。'});
+  let parts = {}, capabilities = null;
+  try { parts = req.query.parts ? JSON.parse(req.query.parts) : {}; capabilities = req.query.capabilities ? JSON.parse(req.query.capabilities) : null; } catch (_) { return res.status(400).json({error:'构型参数格式无效。'}); }
+  const resolved = resolveUpgradeProfile(profile, parts);
+  const cap = capabilities ? resolveTuningCapabilities(profile, capabilities, {parts}) : null;
+  const parameters = cap?.tuneParameters || resolved.tuneParameters || [];
+  res.json({schema:'fh5-game-verification-v1',vehicleId,vehicleName:profile.name || null,parts:resolved.effectiveSelections,capabilities:cap?.capabilities || null,actualPi:'',piSource:'游戏改装菜单',ranges:parameters.map(p => ({parameter:p.id,label:p.label,unit:p.unit || '',min:'',max:'',step:'',pi:''}))});
+});
+
+router.post('/:id/upgrades/verification-template', express.json(), (req,res) => {
+  const body = req.body || {}, vehicleId = String(req.params.id), profile = loadSingleUpgradeProfile(vehicleId);
+  if (!profile || body.schema !== 'fh5-game-verification-v1') return res.status(422).json({error:'核对模板版本或车辆无效。'});
+  const capabilities = body.capabilities;
+  if (!capabilities?.buildLabel) return res.status(422).json({error:'模板必须填写游戏构型名称。'});
+  const resolved = resolveUpgradeProfile(profile, body.parts || {}, {driveType:body.driveType});
+  const allowed = new Set((capabilities ? resolveTuningCapabilities(profile, capabilities, {parts:body.parts || {}}).tuneParameters : resolved.tuneParameters).map(p => p.id));
+  const ranges = Array.isArray(body.ranges) ? body.ranges : [];
+  const invalid = ranges.filter(item => !allowed.has(item.parameter) || !validGameRange({min:Number(item.min),max:Number(item.max),step:Number(item.step)}));
+  if (invalid.length) return res.status(422).json({error:'模板中存在未解锁或范围格式错误的项目。',parameters:invalid.map(item => item.parameter)});
+  const scope = rangeScope(vehicleId, resolved.effectiveSelections, capabilities, capabilities.driveType || resolved.effectiveDriveType || body.driveType);
+  for (const item of ranges) sqliteDb.writeGameRange(scope,item.parameter,{min:Number(item.min),max:Number(item.max),step:Number(item.step)});
+  const actualPi = Number(body.actualPi);
+  if (Number.isInteger(actualPi) && actualPi >= 100 && actualPi <= 999) sqliteDb.savePiObservation({vehicleId,signature:scope,confirmedPi:actualPi,estimatedPi:body.estimatedPi,source:'游戏改装菜单核对模板'});
+  res.json({vehicleId,imported:ranges.length,actualPi:Number.isInteger(actualPi) ? actualPi : null,rangeConfidence:'player_confirmed'});
+});
+
 router.post('/:id/upgrades/solve', express.json(), (req, res) => {
   const vehicleId = String(req.params.id);
   const profile = loadSingleUpgradeProfile(vehicleId);

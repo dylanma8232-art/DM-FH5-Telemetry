@@ -71,6 +71,8 @@ export const api = {
       return get(`${P.vehicleUpgrades(id)}${params ? '?' + params : ''}`);
     },
     saveGameRange: (id, body) => put(P.vehicleUpgrades(id) + '/range', body),
+    verificationTemplate: (id, query = {}) => get(P.vehicleUpgrades(id) + '/verification-template?' + new URLSearchParams(query)),
+    importVerificationTemplate: (id, body) => post(P.vehicleUpgrades(id) + '/verification-template', body),
     autoSolve: (id, body) => post(`${P.vehicleUpgrades(id)}/solve`, body),
     // 大模型驱动改装：后端只允许模型在已解析的合法配件 ID 中选择，返回结果仍需本地 PI 校验
     aiSolve: (id, body) => post(`${P.vehicleUpgrades(id)}/ai-solve`, body),

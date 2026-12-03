@@ -116,6 +116,25 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
   const [tuneToDelete, setTuneToDelete] = useState(null);
   const [previewFixData, setPreviewFixData] = useState(null);
   const [selectedProblems, setSelectedProblems] = useState([]);
+  const [rangeTemplateBusy, setRangeTemplateBusy] = useState(false);
+  const rangeTemplateRef = React.useRef(null);
+  const downloadRangeTemplate = async () => {
+    if (!formData.vehicleId) return setUnlockToast('请先选择车辆。');
+    try {
+      setRangeTemplateBusy(true);
+      const data = await api.vehicles.verificationTemplate(formData.vehicleId, {parts: JSON.stringify(formData.parts || {}), capabilities: JSON.stringify(formData.tuningCapabilities || {})});
+      data.actualPi = solutionPi ?? '';
+      data.ranges = (data.ranges || []).map(item => ({...item, min:'', max:'', step:'', pi:''}));
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download='FH5核对模板_'+formData.vehicleId+'.json'; a.click(); URL.revokeObjectURL(url);
+      setUnlockToast('已生成模板。请在游戏改装菜单逐项填写 PI、最小值、最大值和步进后导入。');
+    } catch (e) { setUnlockToast(e.message); } finally { setRangeTemplateBusy(false); }
+  };
+  const importRangeTemplate = async event => {
+    const file = event.target.files?.[0]; event.target.value=''; if (!file) return;
+    try { const data = JSON.parse(await file.text()); await api.vehicles.importVerificationTemplate(formData.vehicleId, data); setUnlockToast('核对模板已导入，已核实范围会立即用于参数建议和保存校验。'); }
+    catch (e) { setUnlockToast(e.message); }
+  };
 
   const toggleProblemSelection = (prob) => {
     setSelectedProblems(prev => {
@@ -1247,6 +1266,11 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
 
                   <label>游戏构型名称 <input key={formData.vehicleId} defaultValue={caps.buildLabel || ''} maxLength={100} placeholder="例如：公路胎／拉力悬挂" onBlur={e=>{const buildLabel=e.target.value.trim();if(buildLabel !== (caps.buildLabel || '')) updateTuningCapabilities({buildLabel})}} /></label>
                   <small>手动勾选配件时按此名称保存实测范围。换件后请填写新名称。</small>
+                  <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:8}}>
+                    <button type="button" disabled={rangeTemplateBusy} onClick={downloadRangeTemplate}>{rangeTemplateBusy ? '生成中…' : '下载游戏核对模板'}</button>
+                    <button type="button" onClick={()=>rangeTemplateRef.current?.click()}>导入已填写模板</button>
+                    <input ref={rangeTemplateRef} type="file" accept="application/json" hidden onChange={importRangeTemplate}/>
+                  </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 145px),1fr))', gap: 10, marginTop: 12 }}>
                     {[
                       { key: 'alignment', label: '轮胎定位', icon: '📐', onVal: true, offVal: false },
