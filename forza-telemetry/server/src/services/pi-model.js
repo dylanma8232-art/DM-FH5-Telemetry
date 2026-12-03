@@ -23,7 +23,7 @@ const POWER_SLOT_GAIN = {
   engine_flywheel: 0.006, electric_motor: 0.055
 };
 
-function selectionSignature(selections = {}) {
+export function selectionSignature(selections = {}) {
   return Object.entries(selections)
     .map(([slotId, selection]) => [slotId, selection?.optionId || selection?.tier || 'stock'])
     .filter(([, optionId]) => optionId !== 'stock')
@@ -38,9 +38,9 @@ function findExactObservation(profile, selections) {
   const fileObservation = (piObservations.observations || []).find((sample) =>
     String(sample.vehicleId) === vehicleId && selectionSignature(Object.fromEntries(Object.entries(sample.parts || {}).map(([slotId, optionId]) => [slotId, { optionId }]))) === signature
   );
-  if (fileObservation) return fileObservation;
+
   const storedObservation = sqliteDb.getPiObservation(vehicleId, signature);
-  if (!storedObservation) return null;
+  if (!storedObservation) return fileObservation || null;
   return {
     vehicleId,
     confirmedPi: storedObservation.confirmed_pi,

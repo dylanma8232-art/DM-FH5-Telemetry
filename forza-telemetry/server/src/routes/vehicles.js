@@ -1,3 +1,5 @@
+import {selectionSignature} from '../services/pi-model.js';
+import {workshopCompletion,gameUnit} from '../services/workshop-advisor.js';
 import { planLocalBuild } from '../services/workshop-build.js';
 import { applyGameRanges, validGameRange, rangeScope } from '../services/workshop-ranges.js';
 import { sqliteDb } from '../storage/sqlite-db.js';
@@ -9,7 +11,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { resolveUpgradeProfile, resolveTuningCapabilities, solveFormulaBuild, validateBuild, validateTunePayload } from '../services/upgrade-catalog.js';
-import { callChatCompletion, isAiConfigured, parseJsonFromAiContent } from '../services/ai-client.js';
+import { isAiConfigured, parseJsonFromAiContent } from '../services/ai-client.js';
 
 const router = express.Router();
 
@@ -116,10 +118,13 @@ router.get('/:id/upgrades', (req, res) => {
     ? capabilityResult.tuneParameters
     : (resolved.tuneParameters || []);
 
+  const evidenceScope=rangeScope(vehicleId,resolved.effectiveSelections,capabilityResult?.capabilities,capabilityResult?.capabilities.driveType || resolved.effectiveDriveType || driveType);
+  const measured=capabilityResult?.capabilities.buildLabel && sqliteDb.getPiObservation(vehicleId,evidenceScope);
   res.json({
     vehicleId,
     ...resolved,
-    tuneParameters: applyGameRanges(tuneParameters, rangeScope(vehicleId, resolved.effectiveSelections, capabilityResult?.capabilities, capabilityResult?.capabilities.driveType || resolved.effectiveDriveType || driveType)),
+    ...(measured ? {prediction:{...resolved.prediction,totalPi:measured.confirmed_pi,minPi:measured.confirmed_pi,maxPi:measured.confirmed_pi,uncertainty:0,modelVersion:'observed-build-v1',source:measured.source}} : {}),
+    tuneParameters: applyGameRanges(tuneParameters,evidenceScope),
     ...(capabilityResult ? { tuningCapabilities: capabilityResult.capabilities } : {})
   });
 });
@@ -144,26 +149,44 @@ router.get('/:id/upgrades/verification-template', (req,res) => {
   let parts = {}, capabilities = null;
   try { parts = req.query.parts ? JSON.parse(req.query.parts) : {}; capabilities = req.query.capabilities ? JSON.parse(req.query.capabilities) : null; } catch (_) { return res.status(400).json({error:'构型参数格式无效。'}); }
   const resolved = resolveUpgradeProfile(profile, parts);
-  const cap = capabilities ? resolveTuningCapabilities(profile, capabilities, {parts}) : null;
+  const cap = capabilities ? resolveTuningCapabilities(profile, capabilities, {parts,driveType:resolved.effectiveDriveType}) : null;
   const parameters = cap?.tuneParameters || resolved.tuneParameters || [];
-  res.json({schema:'fh5-game-verification-v1',vehicleId,vehicleName:profile.name || null,parts:resolved.effectiveSelections,capabilities:cap?.capabilities || null,actualPi:'',piSource:'游戏改装菜单',ranges:parameters.map(p => ({parameter:p.id,label:p.label,unit:p.unit || '',min:'',max:'',step:'',pi:''}))});
+  res.json({schema:'fh5-game-verification-v1',vehicleId,vehicleName:profile.name || null,parts:resolved.effectiveSelections,capabilities:cap?.capabilities || null,actualPi:'',piSource:'游戏改装菜单',ranges:parameters.map(p => ({parameter:p.id,label:p.label,unit:gameUnit(p.id) || '',min:'',max:'',step:''}))});
 });
 
 router.post('/:id/upgrades/verification-template', express.json(), (req,res) => {
   const body = req.body || {}, vehicleId = String(req.params.id), profile = loadSingleUpgradeProfile(vehicleId);
   if (!profile || body.schema !== 'fh5-game-verification-v1') return res.status(422).json({error:'核对模板版本或车辆无效。'});
-  const capabilities = body.capabilities;
-  if (!capabilities?.buildLabel) return res.status(422).json({error:'模板必须填写游戏构型名称。'});
-  const resolved = resolveUpgradeProfile(profile, body.parts || {}, {driveType:body.driveType});
-  const allowed = new Set((capabilities ? resolveTuningCapabilities(profile, capabilities, {parts:body.parts || {}}).tuneParameters : resolved.tuneParameters).map(p => p.id));
-  const ranges = Array.isArray(body.ranges) ? body.ranges : [];
-  const invalid = ranges.filter(item => !allowed.has(item.parameter) || !validGameRange({min:Number(item.min),max:Number(item.max),step:Number(item.step)}));
-  if (invalid.length) return res.status(422).json({error:'模板中存在未解锁或范围格式错误的项目。',parameters:invalid.map(item => item.parameter)});
-  const scope = rangeScope(vehicleId, resolved.effectiveSelections, capabilities, capabilities.driveType || resolved.effectiveDriveType || body.driveType);
-  for (const item of ranges) sqliteDb.writeGameRange(scope,item.parameter,{min:Number(item.min),max:Number(item.max),step:Number(item.step)});
-  const actualPi = Number(body.actualPi);
-  if (Number.isInteger(actualPi) && actualPi >= 100 && actualPi <= 999) sqliteDb.savePiObservation({vehicleId,signature:scope,confirmedPi:actualPi,estimatedPi:body.estimatedPi,source:'游戏改装菜单核对模板'});
-  res.json({vehicleId,imported:ranges.length,actualPi:Number.isInteger(actualPi) ? actualPi : null,rangeConfidence:'player_confirmed'});
+  if(String(body.vehicleId)!==vehicleId || !Array.isArray(body.ranges)) return res.status(422).json({error:'请选择模板对应的车辆，保留原始项目清单。'});
+  const parts=body.parts || {};
+  const resolved=resolveUpgradeProfile(profile,parts,{driveType:body.driveType});
+  if(resolved.invalidated.length)return res.status(422).json({error:'模板包含失效的配件。'});
+  const cap=body.capabilities ? resolveTuningCapabilities(profile,body.capabilities,{parts,driveType:resolved.effectiveDriveType}) : null;
+  if(cap && !cap.capabilities.buildLabel)return res.status(422).json({error:'请填写游戏构型名称。'});
+  const scope=rangeScope(vehicleId,resolved.effectiveSelections,cap?.capabilities,cap?.capabilities.driveType || resolved.effectiveDriveType);
+  const allowed=new Set((cap?.tuneParameters || resolved.tuneParameters).map(p=>p.id));
+  const existing=sqliteDb.readGameRanges(scope), changes=[], seen=new Set();
+  const blank=v=>v==null || v==='';
+  for(const item of body.ranges){
+    if(!item || !allowed.has(item.parameter) || seen.has(item.parameter))return res.status(422).json({error:'项目重复或未解锁。'});
+    seen.add(item.parameter);
+    const values=[item.min,item.max,item.step];
+    if(values.every(blank))continue;
+    const range={min:Number(item.min),max:Number(item.max),step:Number(item.step)};
+    if(values.some(blank) || !validGameRange(range) || (item.unit && item.unit!==gameUnit(item.parameter)))return res.status(422).json({error:item.parameter+' 的范围、单位或步进无效。'});
+    const previous=existing.find(row=>row.parameter===item.parameter);
+    if(previous && ['min','max','step'].every(k=>previous[k]===range[k]))continue;
+    changes.push({parameter:item.parameter,...range,previous:previous || null});
+  }
+  const actualPi=blank(body.actualPi)?null:Number(body.actualPi);
+  if(actualPi!=null && (!Number.isInteger(actualPi) || actualPi<100 || actualPi>999))return res.status(422).json({error:'实测 PI 应为 100 到 999 的整数。'});
+  const signature=cap ? scope : selectionSignature(resolved.effectiveSelections);
+  const previousPi=sqliteDb.getPiObservation(vehicleId,signature)?.confirmed_pi ?? null;
+  const preview={changes,actualPi,previousPi,estimatedPi:resolved.prediction?.totalPi,scope};
+  if(body.preview===true)return res.json(preview);
+  if((changes.some(r=>r.previous) || (previousPi!=null && actualPi!=null && previousPi!==actualPi)) && JSON.stringify(body.accepted)!==JSON.stringify(preview))return res.status(409).json({error:'已有实测记录不同，请重新预览并确认。'});
+  sqliteDb.writeVerification(scope,changes,actualPi==null?null:{vehicleId,signature,confirmedPi:actualPi,estimatedPi:preview.estimatedPi,source:'游戏改装菜单核对模板'});
+  res.json({vehicleId,imported:changes.length,actualPi});
 });
 
 router.post('/:id/upgrades/solve', express.json(), (req, res) => {
@@ -207,10 +230,11 @@ router.post('/:id/upgrades/ai-solve', express.json(), asyncHandler(async (req, r
 只能使用给出的 slot id 和 option id，禁止创造新 ID；未列出的选项不能选择。
 必须输出严格 JSON，不要 Markdown：{"parts":{"slotId":{"optionId":"optionId"}},"reason":"中文简短说明"}
 车辆：${profile.name}，原厂 PI：${profile.basePi}，目标 PI：${targetPi}，赛事：${raceType}，赛段偏好：${body.segmentType || 'balanced'}，驱动：${driveType}
+已锁定的部件由系统保留，仅返回新增部件。已安装：${JSON.stringify(body.parts || {})}
 可用选项：${JSON.stringify(compactSlots)}`;
   let completion;
   try {
-    completion = await callChatCompletion({
+    completion = await workshopCompletion({
       temperature: 0.1,
       jsonMode: true,
       messages: [
@@ -227,7 +251,7 @@ router.post('/:id/upgrades/ai-solve', express.json(), asyncHandler(async (req, r
   } catch (_) {
     return res.status(502).json({ error: 'AI 返回的改装方案不是有效 JSON，未应用任何配件。' });
   }
-  const { finalResolved, error } = checkAiUpgradePlan(profile, compactSlots, aiPlan, targetPi, driveType);
+  const { finalResolved, error } = checkAiUpgradePlan(profile, compactSlots, aiPlan, targetPi, driveType,body.parts);
   if (error) return res.status(422).json({ error });
   res.json({
     vehicleId,
@@ -237,6 +261,7 @@ router.post('/:id/upgrades/ai-solve', express.json(), asyncHandler(async (req, r
     targetPi,
     withinTarget: true,
     solverStatus: 'ai_validated',
+    model:completion.model, promptVersion:completion.promptVersion, tokens:completion.tokens, cached:completion.cached,
     aiReason: String(aiPlan.reason || '')
   });
 }));

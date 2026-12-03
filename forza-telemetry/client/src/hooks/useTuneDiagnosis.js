@@ -61,7 +61,7 @@ export function useTuneDiagnosis({
   const [aiDiagnosis, setAiDiagnosis] = useState(null)
   const [aiDiagnosing, setAiDiagnosing] = useState(false)
 
-  const runAiProblemDiagnosis = async (problemsInput = null, sessionIdInput = null, tuneInput = null) => {
+  const runAiProblemDiagnosis = async (problemsInput = null, sessionIdInput = null, tuneInput = null, shareEvidence = false) => {
     const targetProblems = problemsInput || (selectedProblems.length > 0 ? selectedProblems : (selectedProblem ? [selectedProblem] : []))
     if (!targetProblems || targetProblems.length === 0) return
 
@@ -73,13 +73,13 @@ export function useTuneDiagnosis({
     try {
       setAiDiagnosing(true); setAiDiagnosis(null)
       const payload = {
-        problems: targetProblems,
+        shareEvidence, problems: targetProblems,
         tune, reviewScope:reviewScope?.sessionId === sessionId ? reviewScope : undefined,
         sessionId
       }
       const result = await api.tunes.aiDiagnose(tuneId || 'draft', payload)
       if (request !== requests.current.ai) return
-      setAiDiagnosis(result.diagnosis || 'AI 多项驾驶问题诊断完毕。')
+      setAiDiagnosis(result.changes ? {...result,sourceTune:JSON.stringify(tune),sessionId,problemNames:targetProblems.map(p=>p.name).join('/')}: result.diagnosis)
     } catch (error) {
       if (request !== requests.current.ai) return
       setAiDiagnosis(`⚠️ AI 诊断请求失败：${error.message || '请检查 AI 接口配置与网络连接'}`)

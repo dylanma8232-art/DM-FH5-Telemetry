@@ -126,6 +126,13 @@ export const sqliteDb = {
     }
   },
   readGameRanges: scope => db?.prepare('SELECT parameter,min,max,step FROM game_tune_ranges WHERE scope=?').all(scope) || [],
+  writeVerification(scope,ranges,observation) {
+    if (!db) throw new Error('游戏范围数据库不可用');
+    db.transaction(()=>{
+      for(const row of ranges) sqliteDb.writeGameRange(scope,row.parameter,row);
+      if(observation)sqliteDb.savePiObservation(observation);
+    })();
+  },
   writeGameRange: (scope, parameter, {min,max,step}) => {
     if (!db) throw new Error('游戏范围数据库不可用');
     db.transaction(() => {

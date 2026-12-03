@@ -176,6 +176,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
     draftVersionRef,
     dirtyParamsRef,
     onPlanApplied: mode => {
+      if(mode==='ai' && editingTune){setEditingTune(null);setFormData(prev=>({...prev,id:null,tuneId:null,name:prev.name+' · AI 试车副本'}))}
       setSolutionPi(null)
       _setBuildMode(mode)
     }
@@ -467,6 +468,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
 
       const payload = {
         name,
+        params: overrideData.params || {},
         description: overrideData.description || '',
         tags: parsedTags,
         vehicleId: overrideData.vehicleId || null,
@@ -1405,7 +1407,7 @@ export function useTuneManager({ onNavigate, navIntent }) {
     tuneConstraints,
     upgradeShop,
     visiblePartCategories: upgradeShop?.slots || [],
-    exportTune,
+    refreshUpgradeShop, exportTune,
     generateShareCode,
     parseShareCode,
     handleImportFile,

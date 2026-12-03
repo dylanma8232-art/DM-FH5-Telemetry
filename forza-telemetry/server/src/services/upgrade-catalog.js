@@ -1,3 +1,4 @@
+import {sqliteDb} from '../storage/sqlite-db.js';
 import { applyGameRanges, rangeScope } from './workshop-ranges.js';
 import { applyPiPredictions, predictBuildPi } from './pi-model.js';
 
@@ -853,7 +854,7 @@ export function solveFormulaBuild(profile, selections = {}, { targetPi = 800, dr
   };
 }
 
-const TUNE_FIELD_PATHS = {
+export const TUNE_FIELD_PATHS = {
   tire_pressure_front: ['tires', 'frontPressure'], tire_pressure_rear: ['tires', 'rearPressure'],
   tire_camber_front: ['tires', 'frontCamber'], tire_camber_rear: ['tires', 'rearCamber'],
   tire_toe_front: ['tires', 'frontToe'], tire_toe_rear: ['tires', 'rearToe'], caster_front: ['tires', 'frontCaster'],
@@ -898,7 +899,8 @@ export function validateTunePayload(profile, payload = {}) {
   const warnings = [];
 
   const resolved = build.resolved;
-  resolved.tuneParameters = applyGameRanges(resolved.tuneParameters, rangeScope(payload.vehicleId || profile?.id, parts, normalizedCapabilities, resolved.effectiveDriveType || payload.driveType));
+  const scope=rangeScope(payload.vehicleId || profile?.id, parts, normalizedCapabilities, resolved.effectiveDriveType || payload.driveType);
+  resolved.tuneParameters = applyGameRanges(resolved.tuneParameters,scope);
   const allowedParameters = new Map((resolved.tuneParameters || []).map(parameter => [parameter.id, parameter]));
   for (const [parameterId, path] of Object.entries(TUNE_FIELD_PATHS)) {
     const raw = readTuneValue(payload, path);
@@ -909,7 +911,7 @@ export function validateTunePayload(profile, payload = {}) {
       continue;
     }
     const parameter = allowedParameters.get(parameterId);
-    if (mode === 'local' && (!parameter?.range || parameter.rangeConfidence === 'vehicle_specific_unknown')) {
+    if (['local','ai'].includes(mode) && (!parameter?.range || parameter.rangeConfidence === 'vehicle_specific_unknown')) {
       errors.push('当前构型缺少可用游戏范围：' + path.join('.'));
       continue;
     }
@@ -929,8 +931,9 @@ export function validateTunePayload(profile, payload = {}) {
   // 预测总 PI 必须来自同一次完整构建计算；候选配件上的 piEstimate 是
   // “相对当前构型”的边际值，不能再逐项相加。
   const formulaPrediction = resolved.prediction || predictBuildPi(profile, parts, resolved.slots || []);
-  const estimate = Number(formulaPrediction.totalPi);
-  const upperEstimate = Number(formulaPrediction.maxPi);
+  const measurement=normalizedCapabilities?.buildLabel && sqliteDb.getPiObservation(payload.vehicleId || profile?.id,scope);
+  const estimate = Number(measurement ? measurement.confirmed_pi : formulaPrediction.totalPi);
+  const upperEstimate = Number(measurement ? measurement.confirmed_pi : formulaPrediction.maxPi);
   const unknownPiCount = 0;
 
   const targetPi = Number(payload.targetPi);
@@ -940,7 +943,7 @@ export function validateTunePayload(profile, payload = {}) {
     errors.push('方案 PI 必须是 100 到 999 之间的整数。');
   }
   const validTargets = new Set([500, 600, 700, 800, 900, 998, 999]);
-  if (mode === 'local' && (!validTargets.has(targetPi) || (hasConfirmedPi ? confirmedPi : upperEstimate) > targetPi)) errors.push('本地方案超过目标等级或目标无效。');
+  if (['local','ai'].includes(mode) && (!validTargets.has(targetPi) || (hasConfirmedPi ? confirmedPi : upperEstimate) > targetPi)) errors.push('方案超过目标等级或目标无效。');
   if (mode === 'ai' && !validTargets.has(targetPi)) errors.push('AI 目标 PI 等级无效。');
   if (mode === 'ai' && upperEstimate !== null) {
     if (upperEstimate > targetPi) warnings.push(`AI 方案的保守 PI 上界 ${upperEstimate} 超过目标等级上限 ${targetPi}。`);
@@ -954,6 +957,7 @@ export function validateTunePayload(profile, payload = {}) {
     errors,
     warnings,
     resolved,
+    observationSignature:normalizedCapabilities ? scope : null,
     normalizedParts: Object.fromEntries(Object.entries(parts || {}).filter(([slotId, selection]) => {
       if (!selection || typeof selection !== 'object') return false;
       if (selection.optionId === 'stock') return false;

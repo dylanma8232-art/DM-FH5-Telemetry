@@ -1,3 +1,5 @@
+import {trialOutcomes} from '../services/workshop-trials.js';
+import {editableFields,checkedAdvice,workshopCompletion} from '../services/workshop-advisor.js';
 import { personalBaselines, tuneVersion } from '../services/workshop-history.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { stateManager } from '../services/state-manager.js';
@@ -15,7 +17,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { sqliteDb } from '../storage/sqlite-db.js';
 import { listSummaryFileNames, readSummaries } from '../storage/session-store.js';
-import { callChatCompletion, isAiConfigured, stripThinkingTags } from '../services/ai-client.js';
+import { parseJsonFromAiContent, isAiConfigured } from '../services/ai-client.js';
 
 const router = express.Router();
 
@@ -26,12 +28,12 @@ const selectionSignature = (selections = {}) => Object.entries(selections)
   .map(([slotId, optionId]) => `${slotId}=${optionId}`)
   .join('|');
 
-function saveCombinationObservation(vehicleId, confirmedPi, estimate, normalizedParts, piConfirmed) {
+function saveCombinationObservation(vehicleId, confirmedPi, estimate, normalizedParts, piConfirmed, scopedSignature) {
   if (!piConfirmed || !vehicleId || confirmedPi == null || !Number.isFinite(Number(confirmedPi))) return;
   try {
     sqliteDb.savePiObservation({
       vehicleId,
-      signature: selectionSignature(normalizedParts),
+      signature: scopedSignature ?? selectionSignature(normalizedParts),
       confirmedPi,
       estimatedPi: estimate,
       source: '玩家游戏内实测'
@@ -80,13 +82,14 @@ router.post('/:tuneId/ai-diagnosis', express.json(), asyncHandler(async (req, re
   const vehicleId = reqTune?.vehicleId ?? reqTune?.carOrdinal;
   const vehicle = stateManager.vehicles[vehicleId] || {};
   
-  let sessionTelemetryMetrics = null;
+  let sessionTelemetryMetrics = null, trackId=null, revision=null;
   const sessionId = req.body?.sessionId;
   if (sessionId) {
     if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) return res.status(400).json({error:'比赛编号无效'});
     const session = loadSessionData(sessionId);
     if (!session) return res.status(404).json({error:'找不到所选比赛'});
     if (session) {
+      trackId=session.trackId;revision=session.geometryRevision;
       const car = session.vehicle?.ordinal ?? session.carOrdinal;
       if (car != null && vehicleId != null && String(car) !== String(vehicleId)) return res.status(422).json({error:'比赛车辆与调校车辆不同'});
       const rawData = selectReviewFrames(session.data || [],req.body.reviewScope || {});
@@ -118,28 +121,23 @@ router.post('/:tuneId/ai-diagnosis', express.json(), asyncHandler(async (req, re
     });
   }
 
-  const editable = Object.entries({ ...(reqTune?.tires || {}), ...(reqTune?.suspension || {}), ...(reqTune?.drivetrain || {}), ...(reqTune?.brakes || {}), ...(reqTune?.aero || {}) })
-    .filter(([, value]) => value != null && value !== '' && Number.isFinite(Number(value))).map(([key]) => key);
-
-  const prompt = `【车辆信息】: ${vehicle.name || '未知车型'} (${vehicle.class || ''} ${vehicle.performanceIndex || ''})\n` +
-    `【已有调校参数】: ${JSON.stringify(reqTune)}\n` +
-    (sessionTelemetryMetrics ? `【赛道遥测传感器解算特征 (实测物理数据)】:\n` +
-      `- 赛道名称: ${sessionTelemetryMetrics.track}\n` +
-      `- 最佳圈速: ${sessionTelemetryMetrics.bestLap}\n` +
-      `- 传感器抓地/悬挂/刹车实测证据:\n  • ${sessionTelemetryMetrics.sensorEvidence.join('\n  • ')}\n` : '【赛道遥测数据】: 玩家未选择绑定遥测比赛记录 (需仅基于已有参数与问题分析)\n') +
-    `【玩家反馈的多项复合驾驶现象 (${problems.length}项)】:\n${problems.map((p, i) => `${i + 1}. ${p.name}: ${p.description || ''}`).join('\n')}\n` +
-    `【允许建议调整的字段】: ${JSON.stringify(editable)}\n\n` +
-    `请作为顶尖 FH5 赛车工程师，严格基于上述已有调校参数${sessionTelemetryMetrics ? '以及赛道遥测传感器的真实物理数据' : ''}，针对玩家选择的这 ${problems.length} 项复合驾驶问题进行权衡与深度物理分析，并给出兼顾这几项症状的权衡参数调整推荐。格式：\n1. 复合现象与物理原因分析\n2. 具体参数调整推荐（字段、当前值、建议值、调整依据）。`;
-
+  const fields=editableFields(loadUpgradeProfile(vehicleId),reqTune || {});
+  const input={fields,problems:problems.map(p=>String(p.name).slice(0,100)),vehicleId,scope:req.body.reviewScope?.lapNum ?? null};
+  if(req.body.shareEvidence===true)input.evidence=sessionTelemetryMetrics?.sensorEvidence || [];
+  if(req.body.shareEvidence===true){
+    input.driverDecisions=Object.values(stateManager.tunes).filter(t=>String(t.vehicleId)===String(vehicleId) && ['保留','撤销'].includes(t.params?.trial?.decision)).slice(-20).map(t=>({decision:t.params.trial.decision,changes:(Array.isArray(t.params.trial.changes)?t.params.trial.changes:[]).slice(0,5).map(c=>({field:c.key,from:c.oldVal,to:c.newVal}))}));
+  }
+  if(req.body.shareEvidence===true && trackId && revision!=null){
+    const summaries=(await readSummaries(await listSummaryFileNames())).map(entry=>entry.data);
+    input.personalTrials=trialOutcomes(summaries,String(vehicleId),trackId,999).filter(t=>t.revision===revision && t.build===tuneVersion(reqTune) && t.pi===Number(reqTune.totalPi)).slice(-8).map(({parameter,from,to,times,verdict})=>({parameter,from,to,times,verdict}));
+  }
   try {
-    const completion = await callChatCompletion({
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: '你是专业赛车工程调教诊断助手。只评估当前方案参数与遥测传感器特征，不重做改装。' },
-        { role: 'user', content: prompt }
-      ]
-    });
-    res.json({ diagnosis: stripThinkingTags(completion.content) || 'AI 未返回诊断内容。' });
+    const completion=await workshopCompletion({temperature:0.2,jsonMode:true,messages:[
+      {role:'system',content:'仅用给定可调字段，使用游戏单位和步进。返回 JSON {summary,changes:[{id,target,unit,evidence,risk}]}。依据薄弱时 changes 为空。每次优先试一项。'},
+      {role:'user',content:JSON.stringify(input)}
+    ]});
+    const result=checkedAdvice(parseJsonFromAiContent(completion.content),fields);
+    res.json({...result,vehicleId,tuneId:reqTune?.id,model:completion.model,promptVersion:completion.promptVersion,tokens:completion.tokens,cached:completion.cached});
   } catch (err) {
     res.status(err.status || 502).json({ error: err.message || 'AI 诊断请求失败' });
   }
@@ -176,7 +174,8 @@ router.get('/personal-baselines', asyncHandler(async (req,res) => {
   const {vehicleId,trackId,targetPi} = req.query;
   if (!vehicleId || !trackId || !Number.isInteger(Number(targetPi)) || Number(targetPi)<100 || Number(targetPi)>999) return res.status(400).json({error:'请选择车辆、赛道和目标 PI。'});
   const entries = await readSummaries(await listSummaryFileNames());
-  res.json({baselines:personalBaselines(entries.map(entry=>entry.data),String(vehicleId),String(trackId),Number(targetPi))});
+  const args=[entries.map(entry=>entry.data),String(vehicleId),String(trackId),Number(targetPi)];
+  res.json({baselines:personalBaselines(...args),...(req.query.trials==='1' ? {trials:trialOutcomes(...args)} : {})});
 }));
 
 router.get('/compare', asyncHandler(async (req, res) => {
@@ -312,7 +311,7 @@ router.post('/', express.json(), asyncHandler(async (req, res) => {
     validation.computed.confirmedPi, 
     validation.computed.estimate, 
     validation.normalizedParts,
-    tune.piConfirmed
+    tune.piConfirmed,validation.observationSignature
   );
 
 
@@ -394,7 +393,7 @@ router.put('/:tuneId', express.json(), asyncHandler(async (req, res) => {
     validation.computed.confirmedPi, 
     validation.computed.estimate, 
     validation.normalizedParts,
-    explicitMeasurement && tune.piConfirmed
+    explicitMeasurement && tune.piConfirmed,validation.observationSignature
   );
 
 

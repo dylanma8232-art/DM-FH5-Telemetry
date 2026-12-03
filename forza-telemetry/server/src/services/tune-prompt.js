@@ -7,18 +7,18 @@
 
 export function formatTuneParamsForPrompt(tune) {
   if (!tune) {
-    return '该车辆目前使用的是未改动的原厂设定，没有可用的自定义调校参数。';
+    return '没有本场已确认的调校参数。';
   }
   return `
-  - 轮胎气压：前轮 ${tune.tires?.frontPressure || '未设置'} PSI, 后轮 ${tune.tires?.rearPressure || '未设置'} PSI
-  - 轮胎外倾角：前轮 ${tune.tires?.frontCamber || '未设置'}°, 后轮 ${tune.tires?.rearCamber || '未设置'}°
-  - 轮胎束角：前轮 ${tune.tires?.frontToe || '未设置'}°, 后轮 ${tune.tires?.rearToe || '未设置'}°
-  - 悬架弹簧刚度：前部 ${tune.suspension?.frontSpring || '未设置'}, 后部 ${tune.suspension?.rearSpring || '未设置'}
-  - 防倾杆硬度：前部 ${tune.suspension?.frontARB || '未设置'}, 后部 ${tune.suspension?.rearARB || '未设置'}
-  - 车身高度：前部 ${tune.suspension?.frontRideHeight || '未设置'} cm, 后部 ${tune.suspension?.rearRideHeight || '未设置'} cm
-  - 避震阻尼：前侧压缩 ${tune.suspension?.frontDamping || '未设置'}, 后侧压缩 ${tune.suspension?.rearDamping || '未设置'}
-  - 差速器锁：加速锁 ${tune.drivetrain?.diffAccel || '未设置'}%, 减速锁 ${tune.drivetrain?.diffDecel || '未设置'}%, 中央分配 ${tune.drivetrain?.diffCenter || '未设置'}%
-  - 空气动力学下压力：前部 ${tune.aero?.frontDownforce || '未设置'} lbs, 后部 ${tune.aero?.rearDownforce || '未设置'} lbs
+  - 轮胎气压：前轮 ${tune.tires?.frontPressure ?? '未设置'} bar, 后轮 ${tune.tires?.rearPressure ?? '未设置'} bar
+  - 轮胎外倾角：前轮 ${tune.tires?.frontCamber ?? '未设置'}°, 后轮 ${tune.tires?.rearCamber ?? '未设置'}°
+  - 轮胎束角：前轮 ${tune.tires?.frontToe ?? '未设置'}°, 后轮 ${tune.tires?.rearToe ?? '未设置'}°
+  - 悬架弹簧刚度：前部 ${tune.suspension?.frontSpring ?? '未设置'}, 后部 ${tune.suspension?.rearSpring ?? '未设置'}
+  - 防倾杆硬度：前部 ${tune.suspension?.frontARB ?? '未设置'}, 后部 ${tune.suspension?.rearARB ?? '未设置'}
+  - 车身高度：前部 ${tune.suspension?.frontRideHeight ?? '未设置'} cm, 后部 ${tune.suspension?.rearRideHeight ?? '未设置'} cm
+  - 避震阻尼：前侧压缩 ${tune.suspension?.frontDamping ?? '未设置'}, 后侧压缩 ${tune.suspension?.rearDamping ?? '未设置'}
+  - 差速器锁：加速锁 ${tune.drivetrain?.diffAccel ?? '未设置'}%, 减速锁 ${tune.drivetrain?.diffDecel ?? '未设置'}%, 中央分配 ${tune.drivetrain?.diffCenter ?? '未设置'}%
+  - 空气动力学下压力：前部 ${tune.aero?.frontDownforce ?? '未设置'} kgf, 后部 ${tune.aero?.rearDownforce ?? '未设置'} kgf
   `;
 }
 

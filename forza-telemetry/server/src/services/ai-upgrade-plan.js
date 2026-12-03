@@ -21,13 +21,15 @@ export function getAiUpgradeCandidates(profile, resolved) {
   })).filter(slot => slot.options.length > 1);
 }
 
-export function checkAiUpgradePlan(profile, compactSlots, aiPlan, targetPi, driveType) {
+export function checkAiUpgradePlan(profile, compactSlots, aiPlan, targetPi, driveType, installed = {}) {
   if (!aiPlan?.parts || typeof aiPlan.parts !== 'object' || Array.isArray(aiPlan.parts)) return { error: 'AI 方案缺少配件清单。' };
   const requestedParts = aiPlan.parts;
   const allowed = new Map(compactSlots.map(slot => [slot.id, new Set((slot.options || []).map(option => option.id))]));
-  const normalizedParts = {};
+  const normalizedParts = Object.fromEntries(Object.entries(installed).filter(([,part])=>(part?.optionId || part?.tier) && (part.optionId || part.tier)!=='stock'));
+
   for (const [slotId, selection] of Object.entries(requestedParts)) {
     const optionId = selection?.optionId || selection?.tier;
+    if (normalizedParts[slotId] && (normalizedParts[slotId].optionId || normalizedParts[slotId].tier)!==optionId) return {error:'方案试图更换已锁定配件。'};
     if (!allowed.has(slotId) || !allowed.get(slotId).has(optionId)) {
       return { error: `AI 选择了车辆不可用的配件：${slotId}/${optionId || '空值'}。` };
     }

@@ -1,3 +1,4 @@
+import {GameChecklist} from './tune/GameChecklist'
 import { PersonalBaselines } from './tune/PersonalBaselines'
 import { api } from '../../services/api'
 import { gameTarget } from '../../utils/gameTuneParameters'
@@ -99,7 +100,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     resetAllToDefaults,
     updatePartSelection,
     tuneConstraints,
-    upgradeShop,
+    upgradeShop, refreshUpgradeShop,
     exportTune,
     parseShareCode,
     handleImportFile,
@@ -122,9 +123,9 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     if (!formData.vehicleId) return setUnlockToast('请先选择车辆。');
     try {
       setRangeTemplateBusy(true);
-      const data = await api.vehicles.verificationTemplate(formData.vehicleId, {parts: JSON.stringify(formData.parts || {}), capabilities: JSON.stringify(formData.tuningCapabilities || {})});
+      const data = await api.vehicles.verificationTemplate(formData.vehicleId, {parts: JSON.stringify(formData.parts || {}), capabilities: JSON.stringify(formData.tuningCapabilities || null)});
       data.actualPi = solutionPi ?? '';
-      data.ranges = (data.ranges || []).map(item => ({...item, min:'', max:'', step:'', pi:''}));
+
       const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
       const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download='FH5核对模板_'+formData.vehicleId+'.json'; a.click(); URL.revokeObjectURL(url);
       setUnlockToast('已生成模板。请在游戏改装菜单逐项填写 PI、最小值、最大值和步进后导入。');
@@ -132,7 +133,11 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
   };
   const importRangeTemplate = async event => {
     const file = event.target.files?.[0]; event.target.value=''; if (!file) return;
-    try { const data = JSON.parse(await file.text()); await api.vehicles.importVerificationTemplate(formData.vehicleId, data); setUnlockToast('核对模板已导入，已核实范围会立即用于参数建议和保存校验。'); }
+    try { const data = JSON.parse(await file.text()); const preview=await api.vehicles.importVerificationTemplate(formData.vehicleId,{...data,preview:true});
+      const lines=preview.changes.map(r=>r.parameter+'：'+(r.previous?[r.previous.min,r.previous.max,r.previous.step].join(' / ')+' → ':'')+[r.min,r.max,r.step].join(' / '));
+      if(!window.confirm(['核对导入 '+data.vehicleName, ...lines,'整车实测 PI：'+(preview.actualPi ?? '留空')+'，预测 '+preview.estimatedPi].join('\n')))return;
+      await api.vehicles.importVerificationTemplate(formData.vehicleId,{...data,preview:false,accepted:preview});
+      await refreshUpgradeShop(formData.vehicleId,formData.parts,formData.driveType,formData.tuningCapabilities);setUnlockToast('核对模板已导入，已核实范围会立即用于参数建议和保存校验。'); }
     catch (e) { setUnlockToast(e.message); }
   };
 
@@ -219,7 +224,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     return result;
   };
 
-  const handleGenerateFixPreview = async (tune, suggestedChanges, title = '对症参数修正') => {
+  const handleGenerateFixPreview = async (tune, suggestedChanges, title = '对症参数修正', provenance = null) => {
     if (!suggestedChanges || Object.keys(suggestedChanges).length === 0) {
       setUnlockToast('⚠️ 该诊断方案暂无建议的物理参数修改');
       return;
@@ -256,7 +261,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
     if (!items.length) { setUnlockToast('缺少已知的当前参数，无法生成修改预览'); return; }
     setPreviewFixData({
       tune: updatedTune,
-      originalTune: tune,
+      originalTune: tune, provenance,
       title,
       items
     });
@@ -270,7 +275,8 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
   const handleConfirmSaveFixPreview = async () => {
     if (!previewFixData) return;
     try {
-      const res = await saveTune({...previewFixData.tune,id:null,tuneId:null,name:previewFixData.tune.name+' · 诊断试车副本'});
+      const trial={parent:previewFixData.originalTune.id,source:previewFixData.provenance || {type:'规则'},changes:previewFixData.items.map(({category,key,oldVal,newVal})=>({category,key,oldVal,newVal})),decision:'试车中'};
+      const res = await saveTune({...previewFixData.tune,params:{...previewFixData.tune.params,trial},id:null,tuneId:null,name:previewFixData.tune.name+' · 诊断试车副本'});
       if (!res?.tune) return;
       const savedTune = res.tune;
       setUnlockToast(`✅ 参数修正已成功写入并保存至数据库！（修改了 ${previewFixData.items.length} 项物理参数）`);
@@ -338,9 +344,9 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
 
 
   const diagnosticModalProps = useMemo(() => ({
-    activeDiagnosisTab, setActiveDiagnosisTab, setDiagnosisResult, previewFixData, setPreviewFixData, handleConfirmSaveFixPreview, runTelemetryDiagnosis, toggleProblemSelection, formatDate, inputStyle, btnPrimaryStyle, diagnosisModalTune, setDiagnosisModalTune, modalOverlayStyle, modalContentStyle, btnSmallStyle, getVehicleName, tunes, diagnosisResult, handleGenerateFixPreview, runAiProblemDiagnosis, selectedProblems, setSelectedProblems, selectedSessionId, setSelectedSessionId, handleApplyProblemsFixInViewOnly, aiDiagnosing, aiDiagnosis, availableSessions, diagnosing, setUnlockToast
+    loadTunes, activeDiagnosisTab, setActiveDiagnosisTab, setDiagnosisResult, previewFixData, setPreviewFixData, handleConfirmSaveFixPreview, runTelemetryDiagnosis, toggleProblemSelection, formatDate, inputStyle, btnPrimaryStyle, diagnosisModalTune, setDiagnosisModalTune, modalOverlayStyle, modalContentStyle, btnSmallStyle, getVehicleName, tunes, diagnosisResult, handleGenerateFixPreview, runAiProblemDiagnosis, selectedProblems, setSelectedProblems, selectedSessionId, setSelectedSessionId, handleApplyProblemsFixInViewOnly, aiDiagnosing, aiDiagnosis, availableSessions, diagnosing, setUnlockToast
   }), [
-    activeDiagnosisTab, setActiveDiagnosisTab, setDiagnosisResult, previewFixData, setPreviewFixData, handleConfirmSaveFixPreview, runTelemetryDiagnosis, toggleProblemSelection, formatDate, inputStyle, btnPrimaryStyle, diagnosisModalTune, modalOverlayStyle, modalContentStyle, btnSmallStyle, getVehicleName, tunes, diagnosisResult, handleGenerateFixPreview, runAiProblemDiagnosis, selectedProblems, selectedSessionId, handleApplyProblemsFixInViewOnly, aiDiagnosing, aiDiagnosis, availableSessions, diagnosing, setUnlockToast
+    loadTunes, activeDiagnosisTab, setActiveDiagnosisTab, setDiagnosisResult, previewFixData, setPreviewFixData, handleConfirmSaveFixPreview, runTelemetryDiagnosis, toggleProblemSelection, formatDate, inputStyle, btnPrimaryStyle, diagnosisModalTune, modalOverlayStyle, modalContentStyle, btnSmallStyle, getVehicleName, tunes, diagnosisResult, handleGenerateFixPreview, runAiProblemDiagnosis, selectedProblems, selectedSessionId, handleApplyProblemsFixInViewOnly, aiDiagnosing, aiDiagnosis, availableSessions, diagnosing, setUnlockToast
   ]);
 
   const tuneShareModalProps = useMemo(() => ({
@@ -1265,6 +1271,7 @@ export const TuneManagerPage = React.memo(function TuneManagerPage({ onNavigate,
                   </div>
 
                   <label>游戏构型名称 <input key={formData.vehicleId} defaultValue={caps.buildLabel || ''} maxLength={100} placeholder="例如：公路胎／拉力悬挂" onBlur={e=>{const buildLabel=e.target.value.trim();if(buildLabel !== (caps.buildLabel || '')) updateTuningCapabilities({buildLabel})}} /></label>
+                  {formData.vehicleId && <GameChecklist key={JSON.stringify([formData.vehicleId,formData.parts,formData.tuningCapabilities])} vehicleId={formData.vehicleId} parts={formData.parts} capabilities={formData.tuningCapabilities} onSaved={()=>refreshUpgradeShop(formData.vehicleId,formData.parts,formData.driveType,formData.tuningCapabilities)}/>}
                   <small>手动勾选配件时按此名称保存实测范围。换件后请填写新名称。</small>
                   <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:8}}>
                     <button type="button" disabled={rangeTemplateBusy} onClick={downloadRangeTemplate}>{rangeTemplateBusy ? '生成中…' : '下载游戏核对模板'}</button>

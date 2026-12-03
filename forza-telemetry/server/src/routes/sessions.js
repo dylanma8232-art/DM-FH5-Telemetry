@@ -1,7 +1,8 @@
+import {collectLaps,compareSectors,timingCenterline} from '../services/race-review.js';
 import { generateTelemetryTuningRecommendations } from '../services/physics/telemetry-tuning-recommendations.js';
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { stateManager } from '../services/state-manager.js';
-import { loadSession } from '../storage/session-db.js';
+import { loadSession, readTrackDetail } from '../storage/session-db.js';
 import {
   listSummaryFileNames,
   readSummaries,
@@ -252,11 +253,17 @@ router.put('/sessions/:id/review-plan', express.json(), asyncHandler(async (req,
     snapshot = {...tune,id:tuneId,confirmedAt:new Date().toISOString()};
   }
   let drivingEvidence = summary.drivingEvidence;
-  if (snapshot && (!drivingEvidence || snapshot !== summary.tuneSnapshot)) {
+  let trialSectors=summary.trialSectors;
+  if (snapshot && (!trialSectors || !drivingEvidence || snapshot !== summary.tuneSnapshot)) {
     const data = loadSession(id,stateManager.tracks)?.data || [];
+    const line=summary.trackId && timingCenterline(summary,readTrackDetail(summary.trackId));
+    if(line) {
+      const best=compareSectors(collectLaps(data),3,null,null,line).find(row=>row.totalTime===summary.laps?.best);
+      trialSectors=best?.sectorTimes || null;
+    }
     drivingEvidence = generateTelemetryTuningRecommendations(data, {driveType:summary.vehicle?.drivetrain || snapshot.driveType,gearCount:Number(snapshot.tuningCapabilities?.gearCount || snapshot.drivetrain?.gearCount)}).recommendations;
   }
-  writeSummaryByFileNameSync(id+'_summary.json', {...summary, reviewPlan:plan, tuneSnapshot:snapshot, tuneId, drivingEvidence});
+  writeSummaryByFileNameSync(id+'_summary.json', {...summary, reviewPlan:plan, tuneSnapshot:snapshot, tuneId, drivingEvidence, trialSectors});
   invalidateAnalysisCache(id);
   cachedSessionsList = null;
   stateManager.setLeaderboardCache(null);

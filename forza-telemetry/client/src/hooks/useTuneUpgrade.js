@@ -53,7 +53,7 @@ export function useTuneUpgrade({
       if (aiResult.withinTarget !== true) throw new Error('方案超出目标 PI。')
       if (!await applyUpgradePlan(aiResult, { driveType: aiDriveType, raceType: aiRaceType, segmentType, draftVersion })) return { ok: false, error: '' }
       onPlanApplied('ai')
-      setAiUpgradeReason(aiResult.aiReason || '')
+      setAiUpgradeReason([aiResult.aiReason,aiResult.model,aiResult.promptVersion,aiResult.cached?'已复用结果':'',aiResult.tokens!=null ? aiResult.tokens+' 词元':''].filter(Boolean).join(' · '))
       return { ok: true, reason: aiResult.aiReason || '', prediction: aiResult.prediction }
     } catch (e) {
       if (draftVersion !== draftVersionRef.current) return { ok: false, error: '' }

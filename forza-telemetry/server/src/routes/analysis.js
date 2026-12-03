@@ -1,3 +1,4 @@
+import {workshopCompletion} from '../services/workshop-advisor.js';
 import { collectLaps, compareSectors, compareLapInputs, timingCenterline, selectReviewFrames, chooseHistoricalReference, trainingSectorTimes, drivingEvents } from '../services/race-review.js';
 import { asyncHandler } from "../utils/asyncHandler.js";import { calculateDrivingLineAnalysis, calculateDrivingStyle, calculateDetailedStats, calculateDrivingScore, calculateGearingAnalysis, calculateSuspensionAnalysis, calculateDifferentialAnalysis, generateTuneDiagnosis, getBestLapNum, findClosestPoint } from '../services/physics-analyzer.js';
 import { stateManager } from '../services/state-manager.js';
@@ -10,7 +11,7 @@ import { formatTuneParamsForPrompt, pickTuneForPrompt } from '../services/tune-p
 import { readSummaries, listSummaryFileNames } from '../storage/session-store.js';
 import { readCarsDatabase } from '../storage/reference-store.js';
 import { readDiagnosisCache, writeDiagnosisCache } from '../storage/diagnosis-store.js';
-import { callChatCompletion, isAiConfigured, stripThinkingTags } from '../services/ai-client.js';
+import { isAiConfigured, stripThinkingTags } from '../services/ai-client.js';
 
 const router = express.Router();
 
@@ -795,9 +796,15 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
     issueDescription += `\n【用户补充/自定义提问】：${customQuestion}`;
   }
 
+  const shareEvidence=req.body?.shareEvidence!==false;
+  const telemetrySummary=shareEvidence ? [
+    '驾驶表现综合评分：'+(drivingScore.总分 ?? '未采集'),
+    '底盘托底帧数：'+(suspensionAnalysis.totalBottomingTicks ?? '未采集'),
+    '轮胎温度与滑移统计（华氏度）：'+JSON.stringify(tireAnalysis)
+  ].join('\n') : '玩家关闭了遥测摘要共享，请仅根据问题描述给出试车方向。';
   const promptContent = `
   采样范围：${scope}，共 ${rawData.length} 帧。
-  赛道名称：${session.trackName || '未知赛道'}
+  赛道版本：${shareEvidence ? session.geometryRevision ?? '未知' : '未共享'}
   车辆名称：${vehicleName} (级别: ${vehicleClass} ${vehiclePi} PI, 驱动方式: ${vehicleDrivetrain})
 
   当前车辆的调校参数（来源：${tunePromptSource.sourceLabel}）：
@@ -807,9 +814,7 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
   ${issueDescription}
 
   物理遥测数据反馈：
-  - 驾驶表现综合评分：${drivingScore.总分 ?? '未采集'}
-  - 严重底盘托底帧数：${suspensionAnalysis.totalBottomingTicks || 0}帧 (悬架得分: ${suspensionAnalysis.bottomingScore || 100})
-  - 轮胎温度与滑移统计：${JSON.stringify(tireAnalysis)}（温度为华氏度，空值表示未采集）。
+  ${telemetrySummary}
 
   请作为顶尖模拟赛车调校大师与教练，不要输出任何泛泛的文字总结，请严格按照以下 3 个核心板块输出：
 
@@ -833,7 +838,7 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
 
   let completion;
   try {
-    completion = await callChatCompletion({
+    completion = await workshopCompletion({
       messages: [
         { role: 'system', content: '你是一位顶尖的模拟赛车调校大师与教练。说明样本范围与证据，只在已知当前参数且证据充分时量化建议。' },
         { role: 'user', content: promptContent }
@@ -848,7 +853,7 @@ router.post('/:sessionId/ai-diagnosis', express.json(), asyncHandler(async (req,
 
   const cachedDiagnosis = {
     tuneId: session.tuneId || null, scope, sampleCount:rawData.length, parameterSource:tunePromptSource.sourceLabel,
-    diagnosis,
+    diagnosis, model:completion.model,promptVersion:completion.promptVersion,tokens:completion.tokens,cached:completion.cached,
     problemId: problemId || null,
     customQuestion: customQuestion || '',
     generatedAt: new Date().toISOString()

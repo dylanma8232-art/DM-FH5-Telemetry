@@ -1,3 +1,5 @@
+import {api} from '../../../services/api';
+import {AdviceReview} from './AdviceReview';
 import React from 'react';
 import { TelemetryRecommendationList } from './TelemetryRecommendationList';
 import { DRIVING_PROBLEMS } from '../../../data/tunePresets';
@@ -5,7 +7,7 @@ import { PARAM_NAMES_ZH } from './tuneConstants';
 
 export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props) {
   const {
-    activeDiagnosisTab,
+    loadTunes, activeDiagnosisTab,
     setActiveDiagnosisTab,
     setDiagnosisResult,
     previewFixData,
@@ -38,6 +40,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
     setUnlockToast
   } = props;
 
+  const [shareEvidence,setShareEvidence]=React.useState(false);
   // We will paste the JSX below.
         {/* 🔬 沉浸式赛车工程诊断工作台 (Diagnostic Workbench) Modal */}
       if (!diagnosisModalTune) return null;
@@ -458,6 +461,8 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
                         })}
                       </div>
 
+                      <label><input type="checkbox" checked={shareEvidence} onChange={e=>setShareEvidence(e.target.checked)}/>随诊断发送所选比赛的传感器摘要</label>
+                      <small>模型接收车型编号、所选问题及可调参数。原始遥测保存在本机。</small>
                       <button
                         type="button"
                         onClick={() => {
@@ -465,7 +470,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
                             setUnlockToast('⚠️ 请至少在上方勾选一个驾驶体验问题！');
                             return;
                           }
-                          runAiProblemDiagnosis(selectedProblems, selectedSessionId, diagnosisModalTune);
+                          runAiProblemDiagnosis(selectedProblems, selectedSessionId, diagnosisModalTune,shareEvidence);
                         }}
                         disabled={selectedProblems.length === 0 || aiDiagnosing}
                         style={{
@@ -516,6 +521,13 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
                             {aiDiagnosing && <span style={{ fontSize: 10, color: '#d29922' }}>AI & 物理模型联合计算中...</span>}
                           </div>
 
+                          {diagnosisModalTune.params?.trial && <div>试车结论　{diagnosisModalTune.params.trial.decision}
+                            {['保留','撤销'].map(decision=><button key={decision} onClick={async()=>{try{
+                              const params={...diagnosisModalTune.params,trial:{...diagnosisModalTune.params.trial,decision}};
+                              const {tune}=await api.tunes.update(diagnosisModalTune.id,{params});await loadTunes();
+                              setDiagnosisModalTune(decision==='撤销' ? tunes.find(t=>t.id===params.trial.parent) || tune : tune);
+                            }catch(e){setUnlockToast(e.message)}}}>{decision==='撤销'?'撤销试车并返回原方案':'保留此调整'}</button>)}
+                          </div>}
                           {/* 诊断结论文本 */}
                           {aiDiagnosis ? (
                             <div style={{
@@ -528,7 +540,7 @@ export const TuneDiagnosticModal = React.memo(function TuneDiagnosticModal(props
                               borderRadius: 6,
                               border: '1px solid rgba(88, 166, 255, 0.15)'
                             }}>
-                              {aiDiagnosis}
+                              {typeof aiDiagnosis === 'string' ? aiDiagnosis : <AdviceReview key={JSON.stringify(aiDiagnosis)} report={aiDiagnosis} tune={diagnosisModalTune} sessionId={selectedSessionId} problems={selectedProblems} onPreview={handleGenerateFixPreview}/>}
                             </div>
                           ) : (
                             <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', padding: '20px 0' }}>

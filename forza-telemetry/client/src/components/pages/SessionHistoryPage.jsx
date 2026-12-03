@@ -159,6 +159,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
     setChartCursorPoint(null);
   };
 
+  const [shareAiEvidence,setShareAiEvidence]=useState(true);
   // AI 诊断相关状态
   const [aiDiagnosisLoading, setAiDiagnosisLoading] = useState(false);
   const [diagnosisHistory, setDiagnosisHistory] = useState([]);
@@ -256,7 +257,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
     try {
       const probDetails = DRIVING_PROBLEMS.find(p => p.id === selectedIssueId);
       const data = await api.analysis.generateAiDiagnosis(selectedSession, {
-        problemId: selectedIssueId,
+        shareEvidence:shareAiEvidence, problemId: selectedIssueId,
         lapNum:selectedLap,
         customQuestion: customQuestion.trim(),
         problemDetails: probDetails || null
@@ -1770,7 +1771,7 @@ export const SessionHistoryPage = React.memo(function SessionHistoryPage({ onNav
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                          提示：若有选中上方的常见问题，AI 将其与输入一并打包分析。
+                          <label><input type="checkbox" checked={shareAiEvidence} onChange={e=>setShareAiEvidence(e.target.checked)}/>发送本场的评分、托底次数和轮胎统计</label>
                         </span>
                         <button
                           onClick={handleStartAiDiagnosis}
